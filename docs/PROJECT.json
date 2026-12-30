@@ -1,0 +1,16 @@
+{
+  "name": "GRIDBOX",
+  "title": "GridBOX",
+  "description": "A six-part drum machine with a Grids-style pattern map sequencer.",
+  "kind": "drums",
+  "version": "0.1",
+  "authors": "ohanadev87-beep",
+  "year": 2026,
+  "app_id": "0x92FA6286",
+  "features": {
+    "trs_midi": true,
+    "ci": true,
+    "graphify": true
+  },
+  "made": "2026-12-30"
+}

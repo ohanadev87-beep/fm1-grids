@@ -1,0 +1,317 @@
+/* SPDX-License-Identifier: GPL-3.0-only
+ * Copyright (C) 2026 M-Vave-OP1 contributors
+ * Copyright (C) 2026 ohanadev87-beep */
+/* Host test of GridBOX (firmware/app/) on the host platform (tests/host_platform.h): every page drawn (lazy, redrawn
+ * after the platform drew over it, the layout lint at the widest values), the controls, LEDs, the records in flash
+ * (scenes, the last state, another app's data, values out of range), the sound and the MIDI. Screens in build/shots/.
+ *   cc -O1 -Ibuild/gen -Ifirmware/src -Ifirmware/app -Itests -o build/host/app_test tests/app_test.c -lm
+ *   build/host/app_test */
+#include "host_platform.h"
+
+static int failed;
+static void check(const char *what, int ok)
+{
+    printf("%-60s %s\n", what, ok ? "ok" : "FAIL");
+    failed += !ok;
+}
+
+static void tap(uint32_t button)
+{
+    host_press(button, 1);
+    host_frame();
+    host_press(button, 0);
+    host_frame();
+}
+
+static void tap_key(uint32_t k)
+{
+    fm1_in.notes = 1u << k;
+    host_frame();
+    fm1_in.notes = 0;
+    host_frame();
+}
+
+static void power_cycle(void)            /* the app's RAM gone, the flash kept */
+{
+    memset(&st, 0, sizeof st);
+    memset(&gl, 0, sizeof gl);
+    memset(&ui, 0, sizeof ui);
+    memset(&ctl, 0, sizeof ctl);
+    memset(&seq, 0, sizeof seq);
+    memset(voice, 0, sizeof voice);
+    fm1_in.notes = fm1_in.buttons = 0;
+    host_boot();
+    host_frame();
+}
+
+/* ---------------------------------------------------------------- screens --- */
+static void page_shot(const char *name)
+{
+    char path[64];
+    host_frame();
+    snprintf(path, sizeof path, "build/shots/%s.png", name);
+    host_png(path);
+}
+
+static void screens(void)
+{
+    static const struct { uint32_t button; uint8_t page; const char *name; } P[] = {
+        {B_SEQ, PG_STEPS, "steps"}, {B_EDIT, PG_SOUND, "sound"}, {B_FX, PG_FX, "fx"},
+        {B_ENV, PG_ENV, "env"},     {B_LFO, PG_LFO, "lfo"},      {B_SCL, PG_MATRIX, "matrix"},
+        {B_GLO, PG_GLOBAL, "global"}, {B_HOME, PG_MAIN, "main"},
+    };
+    uint32_t i, d;
+    host_boot();
+    page_shot("main");
+    check("boot: the main page, scene 1, 120 BPM", ui.page == PG_MAIN && st.scene == 0 && st.bpm == 120);
+    host_frame();
+    check("lazy: nothing changed, nothing sent to the panel", host_blits == 0u);
+    for (i = 0; i < 8u; i++) {
+        char what[64];
+        tap(P[i].button);
+        page_shot(P[i].name);
+        snprintf(what, sizeof what, "button %s: its page", B_NAME[P[i].button]);
+        check(what, ui.page == P[i].page);
+    }
+    memset(host_fb, 0, sizeof host_fb);
+    app_redraw = 1;
+    host_frame();
+    check("app_redraw: drawn again", host_blits >= 4u && !app_redraw);
+
+    /* every page at its widest values */
+    for (i = 0; i < NDRUM; i++) {
+        st.fill[i] = 255;
+        st.fx[i] = 4;                    /* DOWNSAMPLE, the longest */
+        for (d = 0; d < NSND; d++)
+            st.snd[i][d] = 127;
+        for (d = 0; d < 4u; d++)
+            st.fxp[i][d] = 127;
+        for (d = 0; d < NENV; d++)
+            st.env[i][d] = 127;
+    }
+    st.x = st.y = st.chaos = 255;
+    st.bpm = 240;
+    st.swing = 75;
+    st.scene = ui.target = 15;
+    for (i = 0; i < NSLOT; i++) {
+        st.mat[i][MX_SRC] = 3;
+        st.mat[i][MX_DST] = 6;
+        st.mat[i][MX_DRUM] = 5;
+        st.mat[i][MX_AMT] = 0;
+    }
+    gl.channel = 16;
+    seq.rec = 1;
+    host_clipped = 0;
+    for (i = 0; i < 8u; i++) {
+        tap(P[i].button);
+        if (ui.page == PG_SOUND || ui.page == PG_STEPS) {
+            tap(B_OCTUP);
+            tap(B_OCTDN);
+        }
+    }
+    tap(B_HOME);                         /* main, page 2 */
+    page_shot("main2");
+    check("HOME on the main page: page 2", ui.page == PG_MAIN && ui.sub == 1);
+    check("layout: nothing cut or outside its canvas", host_clipped == 0u);
+    if (host_clipped)
+        printf("  (%u, the last: %s)\n", host_clipped, host_clip_what);
+}
+
+/* ---------------------------------------------------------------- controls --- */
+static void controls(void)
+{
+    host_nor_erase();
+    power_cycle();
+    host_turn(EN_SELECT, 2);
+    host_turn(EN_ALGO, -3);
+    host_turn(EN_K1, 1);
+    host_turn(EN_K4, -1);
+    host_frame();
+    check("main: SELECT = X, ALGORITHM = Y", st.x == 136 && st.y == 116);
+    check("main page 1: KNOB 1..4 = fill of drums 1..4", st.fill[0] == 132 && st.fill[3] == 124);
+    tap(B_HOME);
+    host_turn(EN_K1, 1);
+    host_turn(EN_K3, 2);
+    host_turn(EN_K4, 100);
+    host_frame();
+    check("main page 2: drum 5, chaos, swing clamped at 75", st.fill[4] == 132 && st.chaos == 8 && st.swing == 75);
+    tap_key(WHITE[1]);
+    check("white key 2: mutes the snare, its LED dark", st.mutes == 2u && !host_led[14 + WHITE[1]] && host_led[14]);
+    tap_key(WHITE[1]);
+    check("white key 2 again: unmuted", st.mutes == 0u);
+    fm1_in.notes = 1u << BLACK[2];
+    host_frame();
+    check("black key 3 held on the main page: fill", ui.fill_held == 4u && host_led[14 + BLACK[2]]);
+    fm1_in.notes = 0;
+    host_frame();
+    tap(B_SEQ);
+    tap_key(BLACK[1]);
+    tap_key(WHITE[4]);
+    check("steps: black key selects, white key sets a step", st.drum == 1 && st.over[1][4] == STEP_ON);
+    check("steps: the step's key LED lit", host_led[14 + WHITE[4]]);
+    tap(B_OCTUP);
+    tap_key(WHITE[0]);
+    tap_key(WHITE[0]);
+    check("OCT+: steps 17..32; twice = accent", st.over[1][16] == STEP_ACCENT);
+}
+
+/* ---------------------------------------------------------------- flash --- */
+static void persistence(void)
+{
+    host_nor_erase();
+    power_cycle();
+    st.x = 10;
+    host_press(B_SAVE, 1);
+    host_frame();
+    host_press(B_SAVE, 0);
+    host_frame();
+    check("a short SAVE press stores nothing", !state_load(SLOT_SCENE, &scene_next));
+    st.x = 10;
+    host_press(B_SAVE, 1);
+    host_frame();
+    fm1_ms += 1100u;
+    host_press(B_SAVE, 0);
+    host_frame();
+    check("SAVE held 1 s: scene 1 stored", state_load(SLOT_SCENE, &scene_next) && scene_next.x == 10);
+
+    st.x = 99;
+    host_press(B_SAVE, 1);
+    host_frame();
+    host_turn(EN_PRESET, 2);
+    host_frame();
+    check("SAVE + PRESETS: chooses, loads nothing", ui.target == 2 && st.x == 99);
+    host_press(B_SAVE, 0);
+    host_frame();
+    check("release: saved to scene 3", st.scene == 2 && state_load(SLOT_SCENE + 2, &scene_next) && scene_next.x == 99);
+
+    host_turn(EN_PRESET, -2);
+    host_frame();
+    check("PRESETS: scene 1 loaded", st.scene == 0 && st.x == 10);
+    host_turn(EN_PRESET, 1);
+    host_frame();
+    check("PRESETS to an empty scene: what plays is kept", st.scene == 1 && st.x == 10);
+
+    st.x = 77;
+    host_frame();
+    fm1_ms += 6000u;
+    host_frame();
+    power_cycle();
+    check("idle while stopped: the last state back after power-off", st.x == 77 && st.scene == 1);
+
+    {
+        uint32_t other[4] = {1, 2, 3, 4};
+        host_nor_erase();
+        store_save(SLOT_STATE, 0x12345678u, other, sizeof other);
+        power_cycle();
+        check("another app's record: ignored (defaults)", st.x == 128 && st.bpm == 120);
+    }
+    {
+        state_t wild;
+        memset(&wild, 0xFF, sizeof wild);
+        store_save(SLOT_STATE, APP_ID, &wild, sizeof wild);
+        power_cycle();
+        check("stored values out of range: clamped",
+              st.bpm == 240 && st.swing == 75 && st.drum == 5 && st.fx[0] == NFX - 1 && st.over[5][31] == STEP_OFF);
+    }
+    flash_ok = 0;
+    host_press(B_SAVE, 1);
+    host_frame();
+    fm1_ms += 1100u;
+    host_press(B_SAVE, 0);
+    host_frame();
+    check("no flash: SAVE fails visibly", ui.msg && !strcmp(ui.msg, "SAVE FAILED"));
+    flash_ok = 1;
+}
+
+/* ---------------------------------------------------------------- sound --- */
+static int32_t buf[2u * FS];
+
+static int32_t peak(const int32_t *b, uint32_t frames)
+{
+    int32_t m = 0;
+    uint32_t i;
+    for (i = 0; i < 2u * frames; i++)
+        m = abs(b[i]) > m ? abs(b[i]) : m;
+    return m;
+}
+
+static uint32_t drain_out(uint32_t *first)
+{
+    uint32_t pkt, n = 0;
+    while (host_midi_out(&pkt))
+        if (!n++ && first)
+            *first = pkt;
+    return n;
+}
+
+static void sound(void)
+{
+    uint32_t d, first = 0, i, loud = 0, hits;
+    int32_t m = 0;
+    host_nor_erase();
+    power_cycle();
+    host_render(buf, 1024);
+    check("silence before any hit", peak(buf, 1024) == 0);
+    drain_out(0);
+    for (d = 0; d < NDRUM; d++) {
+        char what[64];
+        tap_key(WHITE[NDRUM + d]);
+        host_render(buf, 4096);
+        snprintf(what, sizeof what, "pad %u: %s sounds", d + 1, DRUM_NAME[d]);
+        check(what, peak(buf, 4096) > 1000 && peak(buf, 4096) <= 32767);
+        for (i = 1; i < 32u; i++)
+            m = abs(buf[2u * i]) > m ? abs(buf[2u * i]) : m;
+        for (i = 0; i < 20u; i++)
+            host_render(buf, FS / CTL * CTL);
+        snprintf(what, sizeof what, "%s: decays to exact silence", DRUM_NAME[d]);
+        check(what, peak(buf, FS / CTL * CTL) == 0);
+    }
+    check("a hit starts from near zero (no click)", m < 8000);
+    drain_out(0);
+    tap_key(WHITE[NDRUM]);
+    host_render(buf, 64);
+    check("a pad sends note 36 on channel 10, on and off",
+          drain_out(&first) == 2u && first == (0x09u | 0x99u << 8 | 36u << 16 | VEL_ACCENT << 24));
+
+    host_midi(0x99, 38, 100);
+    hits = seq.hits[1];
+    host_render(buf, 1024);
+    check("MIDI note 38 on channel 10: the snare", seq.hits[1] == (uint8_t)(hits + 1u) && drain_out(0) == 0u);
+    host_midi(0x90, 38, 100);
+    host_render(buf, 64);
+    check("another channel: ignored", seq.hits[1] == (uint8_t)(hits + 1u));
+
+    app_audio_stop();
+    host_render(buf, 1024);
+    check("app_audio_stop: silent at once", peak(buf, 1024) == 0);
+
+    st.over[0][0] = st.over[0][4] = STEP_ON;
+    hits = seq.hits[0];
+    tap(B_PLAY);
+    for (i = 0; i < FS / CTL; i++) {     /* one second at 120 BPM: steps 0 .. 7 */
+        host_render(buf, CTL);
+        loud += peak(buf, CTL) > 500;
+    }
+    check("PLAY: the set steps sound", (uint8_t)(seq.hits[0] - hits) == 2u && loud > 0);
+    check("120 BPM: after 1 s on step 9 (index 7 or 8)", seq.step == 7u || seq.step == 8u);
+    st.mutes = 1;
+    hits = seq.hits[0];
+    for (i = 0; i < 4u * FS / CTL; i++)
+        host_render(buf, CTL);
+    check("a muted drum stays silent", seq.hits[0] == (uint8_t)hits);
+    tap(B_PLAY);
+    host_render(buf, 64);
+    check("PLAY again: stopped", !seq.running);
+}
+
+int main(void)
+{
+    if (system("mkdir -p build/shots"))
+        return 1;
+    screens();
+    controls();
+    persistence();
+    sound();
+    puts(failed ? "APP TEST FAILED" : "app test passed");
+    return failed ? 1 : 0;
+}
