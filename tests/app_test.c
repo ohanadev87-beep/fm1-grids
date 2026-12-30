@@ -39,6 +39,7 @@ static void power_cycle(void)            /* the app's RAM gone, the flash kept *
     memset(&ctl, 0, sizeof ctl);
     memset(&seq, 0, sizeof seq);
     memset(voice, 0, sizeof voice);
+    master_now = master_target = 0;
     fm1_in.notes = fm1_in.buttons = 0;
     host_boot();
     host_frame();
@@ -235,6 +236,33 @@ static int32_t peak(const int32_t *b, uint32_t frames)
     return m;
 }
 
+/* the kick's peak with MASTER at pot */
+static int32_t kick_peak(int32_t pot)
+{
+    host_adc[FM1_ADC_MASTER] = pot;
+    power_cycle();
+    tap_key(WHITE[NDRUM]);
+    host_render(buf, 4096);
+    return peak(buf, 4096);
+}
+
+static void master(void)
+{
+    int32_t full, half, off;
+    host_nor_erase();
+    full = kick_peak(1023);
+    half = kick_peak(512);
+    off = kick_peak(0);
+    check("MASTER up: the kick sounds", full > 1000);
+    check("MASTER at half: about a quarter of the level", half > full / 5 && half < full / 3);
+    check("MASTER down: silence", off == 0);
+    host_adc[FM1_ADC_MASTER] = 1023;
+    host_frame();
+    tap_key(WHITE[NDRUM]);
+    host_render(buf, 4096);
+    check("MASTER turned up while running: heard again", peak(buf, 4096) > full / 2);
+}
+
 static uint32_t drain_out(uint32_t *first)
 {
     uint32_t pkt, n = 0;
@@ -380,6 +408,7 @@ int main(void)
     controls();
     persistence();
     sound();
+    master();
     map();
     puts(failed ? "APP TEST FAILED" : "app test passed");
     return failed ? 1 : 0;

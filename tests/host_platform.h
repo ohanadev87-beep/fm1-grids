@@ -64,7 +64,7 @@ static uint32_t fm1_input_note_edges(void)
     return p;
 }
 enum { FM1_ADC_BATT = 3, FM1_ADC_MASTER = 4 };
-static int32_t host_adc[16] = {[FM1_ADC_BATT] = 700, [FM1_ADC_MASTER] = 700};
+static int32_t host_adc[16] = {[FM1_ADC_BATT] = 700, [FM1_ADC_MASTER] = 1023};
 static int32_t fm1_adc_read(uint32_t ch) { return host_adc[ch & 15u]; }
 
 /* ------------------------------------------------------------ display --- */

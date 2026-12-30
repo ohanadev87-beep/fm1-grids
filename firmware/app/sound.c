@@ -80,6 +80,24 @@ static __attribute__((noinline)) void drum_render(uint32_t d, int32_t *out, uint
     voice[d].gain = target;
 }
 
+/* the MASTER pot's gain, Q12 (4096: unity). The main loop sets the target (controls.c master_read), the ISR ramps to
+ * it across a block so a turning pot does not zipper. Zero at boot: silent until the pot has been read. */
+#define MASTER_FULL 4096
+static volatile int32_t master_target;
+static int32_t master_now;
+
+static __attribute__((noinline)) void master_apply(int32_t *out, uint32_t n)   /* n: CTL = 32 */
+{
+    int32_t target = master_target, step = target - master_now, g = master_now << 5;
+    uint32_t i;
+    for (i = 0; i < n; i++) {
+        g += step;
+        out[2u * i] = out[2u * i] * (g >> 5) >> 12;
+        out[2u * i + 1u] = out[2u * i + 1u] * (g >> 5) >> 12;
+    }
+    master_now = target;
+}
+
 static void drums_render(int32_t *out, uint32_t n)
 {
     uint32_t d, i;

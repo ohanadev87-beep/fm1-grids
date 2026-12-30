@@ -27,6 +27,7 @@ static void app_audio(int32_t *out, uint32_t n)
         seq_midi(pkt, source);
     seq_block(n);
     drums_render(out, n);
+    master_apply(out, n);
 }
 
 static void app_audio_stop(void) { seq.stop_req = 1; }
@@ -39,6 +40,7 @@ static void app_init(void)
     ui.page = PG_MAIN;
     ui.sub = 0;
     ui.target = st.scene;
+    master_read();                   /* before the audio starts: the first hit is already at the pot's level */
     ctl.state_hash = ctl.saved_hash = hash_bytes(hash_bytes(HASH0, &st, sizeof st), &gl, sizeof gl);
     app_redraw = 1;
     ui_draw();
@@ -49,6 +51,7 @@ static void app_frame(void)
     buttons();
     keys();
     encoders();
+    master_read();
     housekeeping();
     leds();
     ui_draw();

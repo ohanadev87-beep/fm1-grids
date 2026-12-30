@@ -9,6 +9,9 @@ static const uint8_t BLACK[11] = {1, 3, 5, 8, 10, 13, 15, 17, 20, 22, 25};
 #define SAVE_HOLD_MS 1000u
 #define IDLE_SAVE_MS 5000u
 #define MSG_MS 1500u
+#define POT_LOW 8            /* the ADC's ends (of 0 .. 1023) that count as fully down and fully up */
+#define POT_HIGH 1015
+#define POT_STEP 4           /* smaller changes between the ends are noise */
 
 static struct {
     uint32_t buttons, notes;         /* last frame's */
@@ -17,6 +20,7 @@ static struct {
     uint32_t state_hash, saved_hash; /* the state as last seen / as in slot 0 */
     uint32_t change_ms;
     uint8_t pending;                 /* a scene waiting for the next bar */
+    int32_t pot;                     /* MASTER as last taken */
     uint8_t last_step;
     uint8_t hits[NDRUM];
     uint32_t flash_until[NDRUM];
@@ -232,6 +236,20 @@ static void encoders(void)
     default:
         break;
     }
+}
+
+/* MASTER: the output level, with a square law so the travel sounds even */
+static void master_read(void)
+{
+    int32_t v = fm1_adc_read(FM1_ADC_MASTER), lin;
+    if (v < 0)                       /* a timeout: the level stays */
+        return;
+    v = v < POT_LOW ? POT_LOW : v > POT_HIGH ? POT_HIGH : v;
+    if (v != POT_LOW && v != POT_HIGH && v - ctl.pot < POT_STEP && ctl.pot - v < POT_STEP)
+        return;
+    ctl.pot = v;
+    lin = (v - POT_LOW) * MASTER_FULL / (POT_HIGH - POT_LOW);
+    master_target = lin * lin / MASTER_FULL;
 }
 
 static void leds(void)
