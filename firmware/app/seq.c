@@ -1,21 +1,23 @@
 /* SPDX-License-Identifier: GPL-3.0-only
  * Copyright (C) 2026 ohanadev87-beep */
 /* The clock and the sequencer (audio ISR): 32 steps of 16th notes with swing, counted in samples, plus what the main
- * loop asks for (pad hits, start / stop, roll, record) and MIDI notes in and out. Version 0.1 plays the step
- * overrides only; the map's patterns are the next milestone (docs/SPEC.md). */
+ * loop asks for (pad hits, start / stop, roll, record) and MIDI notes in and out. A step's level is the blend of the
+ * map's four nodes around X / Y (map.c) plus the drum's chaos offset; a step override replaces it (docs/SPEC.md). */
 
 static const uint8_t DRUM_NOTE[NDRUM] = {36, 38, 42, 39, 45, 37};
 
 static struct {
     /* main loop -> ISR */
     volatile uint8_t play, rec, roll, stop_req;
+    volatile uint8_t full;          /* a bit per drum: full fill while its black key is held */
     volatile uint8_t pad[NDRUM];     /* counts up per pad press; the ISR compares with pad_seen */
     /* ISR -> main loop */
     volatile uint8_t step;           /* the step sounding now, 0 .. 31 */
     volatile uint8_t hits[NDRUM];    /* counts every hit (the screen's and LEDs' flashes) */
+    volatile uint8_t offset[NDRUM];  /* chaos: added to the drum's levels for one pattern cycle */
     /* the ISR's own */
     uint8_t pad_seen[NDRUM], running;
-    uint32_t acc, roll_acc;
+    uint32_t acc, roll_acc, rnd;
 } seq;
 
 #define STEP_UNIT ((uint32_t)FS * 15u * 2u)      /* acc grows by frames * bpm * 100: a straight 16th is UNIT * 50 */
@@ -30,14 +32,60 @@ static __attribute__((noinline)) void hit(uint32_t d, uint32_t vel)
     }
 }
 
+static uint32_t map_level(char c)
+{
+    return c == 'X' ? 255u : c == 'x' ? 200u : c == 'o' ? 160u : c == '+' ? 110u : c == '-' ? 70u : c == ',' ? 30u : 0u;
+}
+
+/* drum d's level 0 .. 255 at step s: the bilinear blend of the four nodes around X / Y (node i sits at 255 i / 7) */
+static __attribute__((noinline)) uint32_t map_blend(uint32_t d, uint32_t s)
+{
+    uint32_t px = st.x * 7u + (st.x >> 5), py = st.y * 7u + (st.y >> 5);      /* 0 .. 1792 = 7 * 256 */
+    uint32_t i = px >> 8, j = py >> 8, fx, fy, top, bottom;
+    i = i > 6u ? 6u : i;
+    j = j > 6u ? 6u : j;
+    fx = px - (i << 8);
+    fy = py - (j << 8);
+    top = map_level(MAP[j][i][d][s]) * (256u - fx) + map_level(MAP[j][i + 1u][d][s]) * fx;
+    bottom = map_level(MAP[j + 1u][i][d][s]) * (256u - fx) + map_level(MAP[j + 1u][i + 1u][d][s]) * fx;
+    return (top * (256u - fy) + bottom * fy) >> 16;
+}
+
+/* what step s of drum d does, mutes aside: 0 = silent, else the velocity (also what the STEPS page shows) */
+static __attribute__((noinline)) uint32_t step_vel(uint32_t d, uint32_t s)
+{
+    uint32_t o = st.over[d][s], level, fill;
+    if (o != STEP_AUTO)
+        return o == STEP_ON ? VEL_NORMAL : o == STEP_ACCENT ? VEL_ACCENT : 0u;
+    level = map_blend(d, s);
+    if (level)
+        level += seq.offset[d];
+    level = level > 255u ? 255u : level;
+    fill = (seq.full >> d) & 1u ? 255u : st.fill[d];
+    if (level <= 255u - fill)
+        return 0;
+    return level > 192u ? VEL_ACCENT : VEL_NORMAL;
+}
+
+static __attribute__((noinline)) void seq_chaos(void)    /* a new offset per drum, 0 .. 63 at full chaos */
+{
+    uint32_t d;
+    for (d = 0; d < NDRUM; d++) {
+        seq.rnd = seq.rnd * 1664525u + 1013904223u;
+        seq.offset[d] = (uint8_t)((seq.rnd >> 24) * st.chaos >> 10);
+    }
+}
+
 static __attribute__((noinline)) void seq_step(uint32_t s)
 {
     uint32_t d;
     seq.step = (uint8_t)s;
+    if (!s)
+        seq_chaos();
     for (d = 0; d < NDRUM; d++) {
-        uint32_t o = st.over[d][s];
-        if ((o == STEP_ON || o == STEP_ACCENT) && !((st.mutes >> d) & 1u))
-            hit(d, o == STEP_ACCENT ? VEL_ACCENT : VEL_NORMAL);
+        uint32_t vel = (st.mutes >> d) & 1u ? 0u : step_vel(d, s);
+        if (vel)
+            hit(d, vel);
     }
 }
 

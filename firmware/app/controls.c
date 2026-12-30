@@ -87,6 +87,7 @@ static void set_page(uint32_t page)
         ui.page = (uint8_t)page;
         ui.sub = 0;
         ui.fill_held = 0;
+        seq.full = 0;
     }
 }
 
@@ -156,6 +157,7 @@ static void keys(void)
         else if (ui.page != PG_MAIN && (pressed & (1u << BLACK[i])))
             st.drum = (uint8_t)i;
     }
+    seq.full = ui.fill_held;
 }
 
 static void encoders(void)

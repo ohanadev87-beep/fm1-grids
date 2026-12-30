@@ -13,10 +13,11 @@ Drums: 1 kick (BD), 2 snare (SD), 3 hi-hat (HH), 4 perc 1 (P1), 5 perc 2 (P2), 6
 
 - Map: 8 × 8 nodes. Each node holds 32 steps (16th notes, two bars) of level 0..255 for each of the 6 drums
   (64 × 6 × 32 = 12 KB of flash).
-- X and Y are 0..255. The level of a step is the bilinear blend of the four surrounding nodes.
+- X and Y are 0..255. The level of a step is the bilinear blend of the four surrounding nodes. Y = 0 is house, 255 dub; the patterns are in
+  `firmware/app/map.c`, written as text.
 - Fill (density) per drum, 0..255: a step fires when its level is above 255 − fill. Levels above 192 are accented.
-- Chaos, 0..255: at the start of each pattern cycle every drum gets a random offset, scaled by chaos, added to its
-  levels.
+- Chaos, 0..255: at the start of each pattern cycle every drum gets a random offset (up to 63 at full chaos) added to
+  its levels; steps at level 0 stay silent.
 - Swing 50..75 %. Tempo 40..240 BPM.
 - Step overrides (per scene): each step of each drum is AUTO (from the map), ON, ACCENT or OFF.
 - Style regions of the map, neighbours chosen to blend well (rows of Y, variations along X): house, garage, techno,

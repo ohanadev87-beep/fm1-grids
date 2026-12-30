@@ -51,6 +51,10 @@ ex.web_enc(3, 2);                            // KNOB 1
 render(20);
 ok(ex.web_screen_draws() > draws, "a knob turned redraws");
 
+ex.web_buttons(1 << 10);                     // PLAY again: stopped, the map out of the way
+render(20);
+ex.web_buttons(0);
+render(1500);
 ex.web_midi(0x99, 36, 100);                  // channel 10, the kick
 ok(render(50) > 0.05, "MIDI note 36 on channel 10 sounds");
 render(1500);

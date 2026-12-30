@@ -78,11 +78,14 @@ static void draw_map(void)
 {
     char b[32];
     uint32_t i, j;
+    uint32_t ci = st.x * 7u / 255u, cj = st.y * 7u / 255u;    /* the blended nodes: ci, ci + 1 x cj, cj + 1 */
+    ci = ci > 6u ? 6u : ci;
+    cj = cj > 6u ? 6u : cj;
     for (j = 0; j < 8u; j++)
         for (i = 0; i < 8u; i++)
-            cv_rect(8 + (int32_t)i * 12, 4 + (int32_t)j * 12, 11, 11, T_RAISE);
-    cv_rrect(6 + st.x * 90 / 255, 2 + st.y * 90 / 255, 9, 9, 4, T_ACCENT, T_RAISE);
-    cv_text(116, 6, &AF_M, STYLE_NAME[st.y >> 5], T_TEXT);
+            cv_rect(8 + (int32_t)i * 12, 4 + (int32_t)j * 12, 11, 11, i - ci < 2u && j - cj < 2u ? T_DIM : T_RAISE);
+    cv_rrect(9 + st.x * 84 / 255, 5 + st.y * 84 / 255, 9, 9, 4, T_ACCENT, T_RAISE);
+    cv_text(116, 6, &AF_M, STYLE_NAME[(st.y * 7u + 127u) / 255u], T_TEXT);      /* the nearest row's */
     join(b, "X", st.x);
     cv_text(116, 28, &AF_S, b, T_MID);
     join(b, "Y", st.y);
@@ -115,7 +118,9 @@ static void draw_bars(void)
 static uint16_t step_colour(uint32_t d, uint32_t s)
 {
     uint32_t o = st.over[d][s];
-    return o == STEP_ON ? DRUM_COL[d] : o == STEP_ACCENT ? T_TEXT : o == STEP_OFF ? T_BG : T_RAISE;
+    if (o != STEP_AUTO)
+        return o == STEP_ON ? DRUM_COL[d] : o == STEP_ACCENT ? T_TEXT : T_BG;
+    return step_vel(d, s) ? T_DIM : T_RAISE;          /* AUTO: does the map play it? */
 }
 
 static void draw_steps_top(void)
@@ -124,15 +129,15 @@ static void draw_steps_top(void)
     uint32_t i, d = st.drum, half = ui.sub * 16u;
     cv_text(6, 2, &AF_M, DRUM_NAME[d], DRUM_COL[d]);
     cv_text(40, 4, &AF_S, ui.sub ? "STEPS 17-32" : "STEPS 1-16", T_MID);
-    cv_text(150, 4, &AF_S, "MAP: SOON", T_DIM);
+    cv_text(150, 4, &AF_S, STYLE_NAME[(st.y * 7u + 127u) / 255u], T_MID);
     for (i = 0; i < 16u; i++) {
         int32_t x = 6 + (int32_t)(i % 8u) * 29, y = 24 + (int32_t)(i / 8u) * 38;
         uint32_t s = half + i;
         cv_rect(x, y, 26, 30, step_colour(d, s));
         cv_frame(x, y, 26, 30, seq.play && seq.step == s ? T_ACCENT : T_DIM);
         put_num(b, (int32_t)s + 1);
-        cv_text_in(x, y + 9, 26, &AF_S, b, st.over[d][s] == STEP_AUTO || st.over[d][s] == STEP_OFF ? T_MID : T_BG,
-                   step_colour(d, s));
+        cv_text_in(x, y + 9, 26, &AF_S, b,
+                   st.over[d][s] == STEP_ON || st.over[d][s] == STEP_ACCENT ? T_BG : T_TEXT, step_colour(d, s));
     }
 }
 
@@ -303,13 +308,13 @@ static void draw_footer(void)
     else if (ui.page == PG_MATRIX)
         cv_text_in(0, 5, 240, &AF_S, "K1 DEST  K2 DRUM  K3 AMOUNT  SOON", T_DIM, T_BG);
     else if (ui.page == PG_MAIN)
-        cv_text_in(0, 5, 240, &AF_S, "PATTERN MAP: SOON", T_DIM, T_BG);
+        cv_text_in(0, 5, 240, &AF_S, "SELECT: X   ALGORITHM: Y", T_DIM, T_BG);
     cv_blit(0, 216);
 }
 
 static void ui_draw(void)
 {
-    uint32_t h = HASH0, v[8], hv[6], i;
+    uint32_t h = HASH0, v[9], hv[6], i;
     v[0] = ui.page;
     v[1] = ui.sub;
     v[2] = ui.lfo;
@@ -318,6 +323,7 @@ static void ui_draw(void)
     v[5] = ui.flash;
     v[6] = seq.play ? 1u + seq.step : 0u;
     v[7] = seq.rec;
+    v[8] = hash_bytes(HASH0, (const void *)seq.offset, sizeof seq.offset);     /* chaos moves the map's steps */
     h = hash_bytes(hash_bytes(hash_bytes(h, &st, sizeof st), &gl, sizeof gl), v, sizeof v);
     hv[0] = ui.page;
     hv[1] = ui.target;

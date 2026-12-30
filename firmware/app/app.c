@@ -13,6 +13,7 @@
 
 #include "data.c"
 #include "sound.c"
+#include "map.c"
 #include "seq.c"
 #include "ui.c"
 #include "controls.c"

@@ -285,6 +285,8 @@ static void sound(void)
     host_render(buf, 1024);
     check("app_audio_stop: silent at once", peak(buf, 1024) == 0);
 
+    for (d = 0; d < NDRUM; d++)
+        st.fill[d] = 0;                  /* the map out of the way: only the set steps */
     st.over[0][0] = st.over[0][4] = STEP_ON;
     hits = seq.hits[0];
     tap(B_PLAY);
@@ -304,6 +306,72 @@ static void sound(void)
     check("PLAY again: stopped", !seq.running);
 }
 
+/* ---------------------------------------------------------------- the map --- */
+static uint32_t count_steps(uint32_t d)
+{
+    uint32_t s, n = 0;
+    for (s = 0; s < NSTEP; s++)
+        n += step_vel(d, s) != 0u;
+    return n;
+}
+
+static void map(void)
+{
+    uint32_t i, j, d, s, bad = 0, was, ok, hits;
+    host_nor_erase();
+    power_cycle();
+    for (j = 0; j < 8u; j++)
+        for (i = 0; i < 8u; i++)
+            for (d = 0; d < NDRUM; d++)
+                for (s = 0; s < NSTEP; s++)
+                    bad += !MAP[j][i][d][s] || !strchr("Xxo+-,.", MAP[j][i][d][s]);
+    check("map: every step of the 64 nodes is a level", bad == 0u);
+    st.x = st.y = 0;
+    ok = map_blend(0, 0) == 255u && map_blend(0, 1) == 0u && map_blend(1, 4) == 160u;
+    st.x = st.y = 255;
+    for (d = 0; d < NDRUM; d++)
+        for (s = 0; s < NSTEP; s++)
+            ok = ok && map_blend(d, s) == map_level(MAP[7][7][d][s]);
+    check("map: the corners are their nodes", ok);
+    st.x = 18;                               /* half way between nodes 0 and 1 */
+    st.y = 0;
+    check("map: between two nodes, between their levels", map_blend(1, 4) > 110u && map_blend(1, 4) < 160u);
+    st.x = st.y = 0;
+    for (d = 0; d < NDRUM; d++)
+        st.fill[d] = 0;
+    check("fill 0: silent", count_steps(0) + count_steps(2) == 0u);
+    st.fill[2] = 128;
+    was = count_steps(2);
+    st.fill[2] = 255;
+    check("more fill, more steps", was > 0u && count_steps(2) >= was);
+    st.fill[2] = 0;
+    fm1_in.notes = 1u << BLACK[2];
+    host_frame();
+    ok = count_steps(2) == count_steps(2) && count_steps(2) >= was;
+    fm1_in.notes = 0;
+    host_frame();
+    check("black key held: full fill, released: back", ok && count_steps(2) == 0u);
+    st.fill[0] = 128;
+    st.over[0][0] = STEP_OFF;
+    st.over[0][1] = STEP_ACCENT;
+    check("overrides replace the map", step_vel(0, 0) == 0u && step_vel(0, 1) == VEL_ACCENT);
+    st.over[0][0] = st.over[0][1] = STEP_AUTO;
+    hits = seq.hits[0];
+    tap(B_PLAY);
+    for (i = 0; i < FS / CTL; i++)
+        host_render(buf, CTL);
+    check("PLAY: the map's kick sounds, four on the floor", (uint8_t)(seq.hits[0] - hits) == 2u);
+    check("chaos 0: no offsets", !(seq.offset[0] | seq.offset[1] | seq.offset[5]));
+    st.chaos = 255;
+    seq_chaos();
+    for (ok = 1, d = 0, was = 0; d < NDRUM; d++) {
+        ok = ok && seq.offset[d] < 64u;
+        was |= seq.offset[d];
+    }
+    check("chaos: offsets 0 .. 63", ok && was);
+    tap(B_PLAY);
+}
+
 int main(void)
 {
     if (system("mkdir -p build/shots"))
@@ -312,6 +380,7 @@ int main(void)
     controls();
     persistence();
     sound();
+    map();
     puts(failed ? "APP TEST FAILED" : "app test passed");
     return failed ? 1 : 0;
 }
