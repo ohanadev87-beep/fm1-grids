@@ -35,10 +35,6 @@ static __attribute__((noinline)) void hit(uint32_t d, uint32_t vel)
     }
 }
 
-static uint32_t map_level(char c)
-{
-    return c == 'X' ? 255u : c == 'x' ? 200u : c == 'o' ? 160u : c == '+' ? 110u : c == '-' ? 70u : c == ',' ? 30u : 0u;
-}
 
 /* X or Y 0 .. 255 as a place on the map in 1/256 nodes: 0 .. (MAP_N - 1) * 256, both ends exact */
 static uint32_t map_pos(uint32_t v)
@@ -56,8 +52,8 @@ static __attribute__((noinline)) uint32_t map_blend(uint32_t d, uint32_t s)
     j = j > MAP_N - 2u ? MAP_N - 2u : j;
     fx = px - (i << 8);
     fy = py - (j << 8);
-    top = map_level(MAP[j][i][d][s]) * (256u - fx) + map_level(MAP[j][i + 1u][d][s]) * fx;
-    bottom = map_level(MAP[j + 1u][i][d][s]) * (256u - fx) + map_level(MAP[j + 1u][i + 1u][d][s]) * fx;
+    top = MAP[j][i][d][s] * (256u - fx) + MAP[j][i + 1u][d][s] * fx;
+    bottom = MAP[j + 1u][i][d][s] * (256u - fx) + MAP[j + 1u][i + 1u][d][s] * fx;
     return (top * (256u - fy) + bottom * fy) >> 16;
 }
 

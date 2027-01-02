@@ -74,9 +74,9 @@ static void draw_header(void)
     cv_blit(0, 0);
 }
 
-static const char *style_name(void)              /* the nearest row's */
+static const char *style_name(void)              /* the nearest of the map's 4 x 4 rhythms */
 {
-    return STYLE_NAME[(st.y * (MAP_N - 1u) + 127u) / 255u];
+    return STYLE_NAME[(st.y * 3u + 127u) / 255u][(st.x * 3u + 127u) / 255u];
 }
 
 static void draw_map(void)

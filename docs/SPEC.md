@@ -13,15 +13,25 @@ Drums: 1 kick (BD), 2 snare (SD), 3 hi-hat (HH), 4 perc (PC).
 
 - Map: 7 × 7 nodes. Each node holds 32 steps (16th notes, two bars) of level 0..255 for each of the 4 drums
   (49 × 4 × 32 = 6 KB of flash).
-- X and Y are 0..255. The level of a step is the bilinear blend of the four surrounding nodes. Y = 0 is house, 255 dub; the patterns are in
-  `firmware/app/map.c`, written as text.
+- X and Y are 0..255. The level of a step is the bilinear blend of the four surrounding nodes.
 - Fill (density) per drum, 0..255: a step fires when its level is above 255 − fill. Levels above 192 are accented.
 - Chaos, 0..255: at the start of each pattern cycle every drum gets a random offset (up to 63 at full chaos) added to
   its levels; steps at level 0 stay silent.
 - Swing 50..75 %. Tempo 40..240 BPM.
 - Step overrides (per scene): each step of each drum is AUTO (from the map), ON, ACCENT or OFF.
-- Style regions of the map, neighbours chosen to blend well (rows of Y, variations along X): house, garage, techno,
-  electro, drum and bass, trap / hip-hop, dub / half-time. The patterns are written for this project.
+- The map is built as Grids' is: no axis has a name, every place is a groove, near places are alike and the corners
+  (half time, jungle, samba, footwork) are far apart. It is made from 16 rhythms written for this project, one on every
+  second node; `tools/gen_map.py` holds them, works out the nodes between and writes `firmware/app/map.c`. The screen
+  names the nearest rhythm:
+
+  | | X 0 | X 85 | X 170 | X 255 |
+  | --- | --- | --- | --- | --- |
+  | Y 0 | half time | trap | boom bap | jungle |
+  | Y 85 | one drop | hip hop | funk | drum and bass |
+  | Y 170 | dancehall | afrobeat | 2-step | electro |
+  | Y 255 | samba | baile funk | house | footwork |
+
+  Four on the floor is kept to the house node, under 3 % of the map. At a medium fill (128) every drum sounds everywhere.
 
 ## Controls
 

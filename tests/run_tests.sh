@@ -16,6 +16,7 @@
 #   store        store.c's records on a simulated NOR: A/B, CRC, a save cut at any byte, another app's (store_test.c)
 #   ISR budget   the audio and scan ISRs' loop cost in the pi32v2 disassembly, +10 % (target_budget.py)
 # APP (firmware/app/; change these with the app):
+#   map          firmware/app/map.c is what tools/gen_map.py makes
 #   app          the app on the host platform: screens, layout lint, LEDs, its record in flash, sound, MIDI
 #                (app_test.c; build/shots/)
 # WEB:
@@ -60,6 +61,7 @@ run "ISR budget: target cost of the audio and scan ISRs (pi32v2 disassembly)" py
     build/firmware.dis tests/target_budget.txt
 
 # ---------------------------------------------------------------- app
+run "the pattern map is what tools/gen_map.py makes" python3 tools/gen_map.py --check
 # shellcheck disable=SC2086
 $CC $APP_FLAGS -o "$OUT/app_test" tests/app_test.c -lm
 run "app: screens, layout, LEDs, its record in flash, sound, MIDI (build/shots/)" "$OUT/app_test"

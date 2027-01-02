@@ -430,27 +430,78 @@ static uint32_t count_steps(uint32_t d)
     return n;
 }
 
+/* the map's shape (tools/gen_map.py): corners far apart, no dead places, four on the floor in a small one */
+static void map_hits(uint32_t x, uint32_t y, uint32_t *h)    /* a bit per step that sounds at fill 128 */
+{
+    uint32_t d, s;
+    st.x = (uint8_t)x;
+    st.y = (uint8_t)y;
+    for (d = 0; d < NDRUM; d++)
+        for (h[d] = 0, s = 0; s < NSTEP; s++)
+            h[d] |= (uint32_t)(step_vel(d, s) != 0u) << s;
+}
+
+static uint32_t map_apart(const uint32_t *a, const uint32_t *b)    /* %, 0: the same hits, 100: none in common */
+{
+    uint32_t d, sum = 0;
+    for (d = 0; d < NDRUM; d++)
+        if (a[d] | b[d])
+            sum += 100u - 100u * (uint32_t)__builtin_popcount(a[d] & b[d]) / (uint32_t)__builtin_popcount(a[d] | b[d]);
+    return sum / NDRUM;
+}
+
+static void map_shape(void)
+{
+    static uint32_t node[MAP_N][MAP_N][NDRUM];
+    uint32_t c[4][NDRUM], h[NDRUM], x, y, i, j, d, ok = 1, near = 0, floor = 0, silent = 0, places = 0;
+    for (d = 0; d < NDRUM; d++)
+        st.fill[d] = 128;
+    for (i = 0; i < 4u; i++)
+        map_hits(i & 1u ? 255 : 0, i & 2u ? 255 : 0, c[i]);
+    for (i = 0; i < 4u; i++)
+        for (j = i + 1u; j < 4u; j++)
+            ok = ok && map_apart(c[i], c[j]) >= 70u;
+    check("map: every corner at least 70 % apart from the others", ok);
+    for (j = 0; j < MAP_N; j++)
+        for (i = 0; i < MAP_N; i++) {
+            map_hits((i * 255u + 3u) / 6u, (j * 255u + 3u) / 6u, node[j][i]);
+            near += i ? map_apart(node[j][i], node[j][i - 1u]) : 0u;
+            near += j ? map_apart(node[j][i], node[j - 1u][i]) : 0u;
+        }
+    check("map: neighbours less than half as far apart (mean)", near / (2u * MAP_N * (MAP_N - 1u)) <= 42u);
+    for (y = 0; y < 256u; y += 5u)
+        for (x = 0; x < 256u; x += 5u) {
+            map_hits(x, y, h);
+            places++;
+            floor += (h[0] & 0x11111111u) == 0x11111111u;
+            silent += !h[0] || !h[1] || !h[2] || !h[3];
+        }
+    check("map: every drum sounds everywhere at fill 128", silent == 0u);
+    check("map: four on the floor somewhere, in less than 3 %", floor > 0u && floor * 100u < places * 3u);
+}
+
 static void map(void)
 {
-    uint32_t i, j, d, s, bad = 0, was, ok, hits;
+    uint32_t i, d, s, was, ok, hits;
     host_nor_erase();
     power_cycle();
-    for (j = 0; j < MAP_N; j++)
-        for (i = 0; i < MAP_N; i++)
-            for (d = 0; d < NDRUM; d++)
-                for (s = 0; s < NSTEP; s++)
-                    bad += !MAP[j][i][d][s] || !strchr("Xxo+-,.", MAP[j][i][d][s]);
-    check("map: every step of the 49 nodes is a level", bad == 0u);
-    st.x = st.y = 0;
-    ok = map_blend(0, 0) == 255u && map_blend(0, 1) == 0u && map_blend(1, 4) == 160u;
-    st.x = st.y = 255;
-    for (d = 0; d < NDRUM; d++)
-        for (s = 0; s < NSTEP; s++)
-            ok = ok && map_blend(d, s) == map_level(MAP[MAP_N - 1u][MAP_N - 1u][d][s]);
+    map_shape();
+    for (ok = 1, d = 0; d < NDRUM; d++)
+        for (s = 0; s < NSTEP; s++) {
+            st.x = st.y = 0;
+            ok = ok && map_blend(d, s) == MAP[0][0][d][s];
+            st.x = st.y = 255;
+            ok = ok && map_blend(d, s) == MAP[MAP_N - 1u][MAP_N - 1u][d][s];
+        }
     check("map: the corners are their nodes", ok);
     st.x = 21;                               /* half way between nodes 0 and 1 */
     st.y = 0;
-    check("map: between two nodes, between their levels", map_blend(1, 4) > 110u && map_blend(1, 4) < 160u);
+    for (ok = 1, d = 0; d < NDRUM; d++)
+        for (s = 0; s < NSTEP; s++) {
+            uint32_t a = MAP[0][0][d][s], b = MAP[0][1][d][s], v = map_blend(d, s);
+            ok = ok && v >= (a < b ? a : b) && v <= (a < b ? b : a);
+        }
+    check("map: between two nodes, between their levels", ok);
     st.x = st.y = 0;
     for (d = 0; d < NDRUM; d++)
         st.fill[d] = 0;
@@ -471,6 +522,9 @@ static void map(void)
     st.over[0][1] = STEP_ACCENT;
     check("overrides replace the map", step_vel(0, 0) == 0u && step_vel(0, 1) == VEL_ACCENT);
     st.over[0][0] = st.over[0][1] = STEP_AUTO;
+    st.x = 170;                              /* the HOUSE rhythm's node */
+    st.y = 255;
+    check("the place's name", !strcmp(style_name(), "HOUSE"));
     hits = seq.hits[0];
     tap(B_PLAY);
     for (i = 0; i < FS / CTL; i++)

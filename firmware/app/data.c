@@ -30,8 +30,7 @@ static const char *const SHAPE_NAME[NSHAPE] = {"TRIANGLE", "SAW", "SQUARE", "RAN
 static const char *const SRC_NAME[NSRC] = {"-", "LFO 1", "LFO 2", "MOD ENV", "ACCENT", "RANDOM", "MAP X", "MAP Y"};
 static const char *const DST_NAME[NDST] = {"TUNE", "DECAY", "TONE", "COLOUR", "LEVEL", "PAN", "FX AMT", "FILL",
                                            "MAP X", "MAP Y", "CHAOS", "SWING"};
-/* the map's rows, Y = 0 at the top (docs/SPEC.md) */
-static const char *const STYLE_NAME[MAP_N] = {"HOUSE", "GARAGE", "TECHNO", "ELECTRO", "DNB", "TRAP", "DUB"};
+
 
 typedef struct {
     uint8_t x, y, fill[NDRUM], chaos, swing, bpm, mutes, drum, scene;
