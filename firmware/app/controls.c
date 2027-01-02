@@ -21,8 +21,6 @@ static struct {
     uint32_t change_ms;
     uint8_t pending;                 /* a scene waiting for the next step (seq.scene_req) */
     int32_t pot;                     /* MASTER as last taken */
-    uint8_t hits[NDRUM];
-    uint32_t flash_until[NDRUM];
     uint8_t fill_base[NDRUM];        /* the fills' balance that KNOB 4 shifts (fills_turn) */
     uint8_t fill_seen[NDRUM];        /* the fills as it left them */
     int32_t fill_shift;
@@ -36,7 +34,7 @@ static void message(const char *what, int32_t n)
     else
         str_cpy(msg_buf, what, sizeof msg_buf);
     ui.msg = 0;                      /* a new signature even when the text's address is the same */
-    ui.sig[3] = 0;
+    ui.sig[0] = 0;
     ui.msg = msg_buf;
     ui.msg_until = fm1_ms + MSG_MS;
 }
@@ -136,8 +134,6 @@ static void set_page(uint32_t page)
     if (ui.page != page) {
         ui.page = (uint8_t)page;
         ui.sub = 0;
-        ui.fill_held = 0;
-        seq.full = 0;
     }
 }
 
@@ -182,32 +178,20 @@ static void buttons(void)
     }
 }
 
+/* black keys 1..4: mutes, on every page. White keys: the steps on the STEPS page; elsewhere kept for later functions */
 static void keys(void)
 {
     uint32_t now = fm1_in.notes, pressed = now & ~ctl.notes, i;
     ctl.notes = now;
-    if (ui.page == PG_STEPS) {
+    for (i = 0; i < NDRUM; i++)
+        if (pressed & (1u << BLACK[i]))
+            st.mutes ^= (uint8_t)(1u << i);
+    if (ui.page == PG_STEPS)
         for (i = 0; i < 16u; i++)
             if (pressed & (1u << WHITE[i])) {
                 uint8_t *o = &st.over[st.drum][ui.sub * 16u + i];
                 *o = (uint8_t)((*o + 1u) % NOVER);
             }
-    } else {
-        for (i = 0; i < NDRUM; i++) {
-            if (pressed & (1u << WHITE[i]))
-                st.mutes ^= (uint8_t)(1u << i);
-            if (pressed & (1u << WHITE[NDRUM + i]))
-                seq.pad[i]++;
-        }
-    }
-    ui.fill_held = 0;
-    for (i = 0; i < NDRUM; i++) {
-        if (ui.page == PG_MAIN && (now & (1u << BLACK[i])))
-            ui.fill_held |= (uint8_t)(1u << i);
-        else if (ui.page != PG_MAIN && (pressed & (1u << BLACK[i])))
-            st.drum = (uint8_t)i;
-    }
-    seq.full = ui.fill_held;
 }
 
 static void encoders(void)
@@ -239,6 +223,10 @@ static void encoders(void)
         turn(&st.drum, sel, 0, NDRUM - 1);
     d = st.drum;
     switch (ui.page) {
+    case PG_STEPS:
+        for (i = 0; i < NDRUM; i++)
+            turn(&st.fill[i], k[i] * 4, 0, 255);
+        break;
     case PG_SOUND:
         if (!ui.sub) {
             for (i = 0; i < 4u; i++)
@@ -266,7 +254,7 @@ static void encoders(void)
         turn(&st.lfo[ui.lfo][LFO_RESET], k[3], 0, 1);
         break;
     case PG_MATRIX:
-        turn(&st.mat[ui.slot][MX_SRC], alg, 0, NSRC - 1);
+        turn(&st.mat[ui.slot][MX_SRC], alg + k[3], 0, NSRC - 1);
         turn(&st.mat[ui.slot][MX_DST], k[0], 0, NDST - 1);
         turn(&st.mat[ui.slot][MX_DRUM], k[1], 0, NDRUM - 1);
         turn(&st.mat[ui.slot][MX_AMT], k[2], 0, 127);
@@ -317,29 +305,16 @@ static void leds(void)
                 lit = !lit;
             fm1_led_key(14u + WHITE[i], lit);
         }
-    } else {
-        for (i = 0; i < NDRUM; i++) {
-            fm1_led_key(14u + WHITE[i], !((st.mutes >> i) & 1u));        /* lit: audible */
-            fm1_led_key(14u + WHITE[NDRUM + i], ((ui.flash >> i) | (fm1_in.notes >> WHITE[NDRUM + i])) & 1u);
-        }
     }
     for (i = 0; i < NDRUM; i++)
-        fm1_led_key(14u + BLACK[i], ui.page == PG_MAIN ? (ui.fill_held >> i) & 1u : i == st.drum);
+        fm1_led_key(14u + BLACK[i], !((st.mutes >> i) & 1u));            /* lit: audible */
 }
 
-/* what changes by itself: flashes, the message's end, a queued scene, saving the state and the globals when stopped */
+/* what changes by itself: the message's end, a queued scene, saving the state and the globals when stopped */
 static void housekeeping(void)
 {
-    uint32_t i, h;
-    ui.flash = 0;
-    for (i = 0; i < NDRUM; i++) {
-        if (ctl.hits[i] != seq.hits[i]) {
-            ctl.hits[i] = seq.hits[i];
-            ctl.flash_until[i] = fm1_ms + 80u;
-        }
-        if ((int32_t)(ctl.flash_until[i] - fm1_ms) > 0)
-            ui.flash |= (uint8_t)(1u << i);
-    }
+    uint32_t h;
+
     if (ui.msg && (int32_t)(fm1_ms - ui.msg_until) >= 0)
         ui.msg = 0;
     if (ctl.pending && !seq.scene_req) {         /* the ISR took it */

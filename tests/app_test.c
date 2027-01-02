@@ -31,6 +31,11 @@ static void tap_key(uint32_t k)
     host_frame();
 }
 
+static void pad(uint32_t d)              /* a hit by hand (no key does it at present) */
+{
+    seq.pad[d]++;
+}
+
 static void power_cycle(void)            /* the app's RAM gone, the flash kept */
 {
     memset(&st, 0, sizeof st);
@@ -77,7 +82,7 @@ static void screens(void)
     memset(host_fb, 0, sizeof host_fb);
     app_redraw = 1;
     host_frame();
-    check("app_redraw: drawn again", host_blits >= 4u && !app_redraw);
+    check("app_redraw: drawn again", host_blits == 5u && !app_redraw);
 
     /* every page at its widest values */
     for (i = 0; i < NDRUM; i++) {
@@ -110,6 +115,14 @@ static void screens(void)
             tap(B_OCTDN);
         }
     }
+    tap(B_SCL);
+    for (i = 0; i < NSRC || i < NDST; i++) {     /* every name on the matrix page's cards */
+        st.mat[0][MX_SRC] = (uint8_t)(i % NSRC);
+        st.mat[0][MX_DST] = (uint8_t)(i % NDST);
+        host_frame();
+        host_clipped += text_w(&AF_S, SRC_NAME[i % NSRC]) > 53 || text_w(&AF_S, DST_NAME[i % NDST]) > 53;
+    }
+    tap(B_HOME);
     tap(B_HOME);                         /* main, page 2 */
     page_shot("main2");
     check("HOME on the main page: page 2", ui.page == PG_MAIN && ui.sub == 1);
@@ -163,19 +176,30 @@ static void controls(void)
     host_frame();
     check("global: SELECT = swing, clamped at 75", st.swing == 75);
     tap(B_HOME);
-    tap_key(WHITE[1]);
-    check("white key 2: mutes the snare, its LED dark", st.mutes == 2u && !host_led[14 + WHITE[1]] && host_led[14]);
-    tap_key(WHITE[1]);
-    check("white key 2 again: unmuted", st.mutes == 0u);
-    fm1_in.notes = 1u << BLACK[2];
-    host_frame();
-    check("black key 3 held on the main page: fill", ui.fill_held == 4u && host_led[14 + BLACK[2]]);
-    fm1_in.notes = 0;
-    host_frame();
-    tap(B_SEQ);
     tap_key(BLACK[1]);
+    check("black key 2: mutes the snare, its LED dark",
+          st.mutes == 2u && !host_led[14 + BLACK[1]] && host_led[14 + BLACK[0]]);
+    tap_key(BLACK[1]);
+    check("black key 2 again: unmuted", st.mutes == 0u && host_led[14 + BLACK[1]]);
+    {
+        state_t was = st;
+        uint32_t i;
+        for (i = 0; i < 16u; i++)
+            tap_key(WHITE[i]);
+        for (i = NDRUM; i < 11u; i++)
+            tap_key(BLACK[i]);
+        check("main: the other keys do nothing", !memcmp(&was, &st, sizeof st));
+    }
+    tap(B_SEQ);
+    tap_key(BLACK[3]);
+    check("steps: black key 4 mutes the perc too", st.mutes == 8u && st.drum == 0);
+    tap_key(BLACK[3]);
+    host_turn(EN_SELECT, 1);
+    host_turn(EN_K3, 1);
+    host_frame();
+    check("steps: KNOB 3 = the hi-hat's fill", st.fill[2] == 219);
     tap_key(WHITE[4]);
-    check("steps: black key selects, white key sets a step", st.drum == 1 && st.over[1][4] == STEP_ON);
+    check("steps: SELECT selects, white key sets a step", st.drum == 1 && st.over[1][4] == STEP_ON);
     check("steps: the step's key LED lit", host_led[14 + WHITE[4]]);
     tap(B_OCTUP);
     tap_key(WHITE[0]);
@@ -268,7 +292,7 @@ static int32_t kick_peak(int32_t pot)
 {
     host_adc[FM1_ADC_MASTER] = pot;
     power_cycle();
-    tap_key(WHITE[NDRUM]);
+    pad(0);
     host_render(buf, 4096);
     return peak(buf, 4096);
 }
@@ -285,7 +309,7 @@ static void master(void)
     check("MASTER down: silence", off == 0);
     host_adc[FM1_ADC_MASTER] = 1023;
     host_frame();
-    tap_key(WHITE[NDRUM]);
+    pad(0);
     host_render(buf, 4096);
     check("MASTER turned up while running: heard again", peak(buf, 4096) > full / 2);
 }
@@ -310,7 +334,7 @@ static void sound(void)
     drain_out(0);
     for (d = 0; d < NDRUM; d++) {
         char what[64];
-        tap_key(WHITE[NDRUM + d]);
+        pad(d);
         host_render(buf, 4096);
         snprintf(what, sizeof what, "pad %u: %s sounds", d + 1, DRUM_NAME[d]);
         check(what, peak(buf, 4096) > 1000 && peak(buf, 4096) <= 32767);
@@ -323,7 +347,7 @@ static void sound(void)
     }
     check("a hit starts from near zero (no click)", m < 8000);
     drain_out(0);
-    tap_key(WHITE[NDRUM]);
+    pad(0);
     host_render(buf, 64);
     check("a pad sends note 36 on channel 10, on and off",
           drain_out(&first) == 2u && first == (0x09u | 0x99u << 8 | 36u << 16 | VEL_ACCENT << 24));
@@ -400,7 +424,7 @@ static void scenes_playing(void)
     to_next_step();
     check("the next step is the new scene's first", st.scene == 1 && st.x == 50 && seq.hits[0] == (uint8_t)(hits + 1u));
     check("the pattern goes on from its place", seq.step == step + 1u);
-    check("the old scene's chaos is gone", !(seq.offset[0] | seq.offset[1] | seq.offset[2] | seq.offset[3]));
+    check("the old scene's chaos is gone", !(chaos_offset(0) | chaos_offset(1) | chaos_offset(2) | chaos_offset(3)));
     host_frame();
     check("the change is done: nothing waits", !ctl.pending && !seq.scene_req && ui.target == 1);
 
@@ -511,12 +535,6 @@ static void map(void)
     st.fill[2] = 255;
     check("more fill, more steps", was > 0u && count_steps(2) >= was);
     st.fill[2] = 0;
-    fm1_in.notes = 1u << BLACK[2];
-    host_frame();
-    ok = count_steps(2) == count_steps(2) && count_steps(2) >= was;
-    fm1_in.notes = 0;
-    host_frame();
-    check("black key held: full fill, released: back", ok && count_steps(2) == 0u);
     st.fill[0] = 128;
     st.over[0][0] = STEP_OFF;
     st.over[0][1] = STEP_ACCENT;
@@ -530,14 +548,80 @@ static void map(void)
     for (i = 0; i < FS / CTL; i++)
         host_render(buf, CTL);
     check("PLAY: the map's kick sounds, four on the floor", (uint8_t)(seq.hits[0] - hits) == 2u);
-    check("chaos 0: no offsets", !(seq.offset[0] | seq.offset[1] | seq.offset[3]));
+    check("chaos 0: no offsets", !(chaos_offset(0) | chaos_offset(1) | chaos_offset(3)));
     st.chaos = 255;
     seq_chaos();
     for (ok = 1, d = 0, was = 0; d < NDRUM; d++) {
-        ok = ok && seq.offset[d] < 64u;
-        was |= seq.offset[d];
+        ok = ok && chaos_offset(d) < 64u;
+        was |= chaos_offset(d);
     }
     check("chaos: offsets 0 .. 63", ok && was);
+    tap(B_PLAY);
+}
+
+/* ---------------------------------------------------------------- the pattern on the main page --- */
+static uint32_t area_sum(void)           /* the main page's area as it is on the screen */
+{
+    return hash_bytes(HASH0, host_fb + AREA_Y * 240, AREA_H * 240u * sizeof host_fb[0]);
+}
+
+static int bars_match(void)              /* every step's bar: there exactly when the step sounds (stopped) */
+{
+    uint32_t d, s, ok = 1;
+    for (d = 0; d < NDRUM; d++)
+        for (s = 0; s < NSTEP; s++) {
+            uint16_t c = host_fb[(AREA_Y + d * PAT_ROW + 25u) * 240u + PAT_X + 3u + s * 7u];
+            ok = ok && (c == DRUM_COL[d] || c == ux_mix(T_BG, DRUM_COL[d], 70)) == (step_vel(d, s) != 0u);
+        }
+    return (int)ok;
+}
+
+static void pattern_screen(void)
+{
+    uint8_t dice[NDRUM];
+    uint32_t was, d, i, pat, now, moved = 0;
+    host_nor_erase();
+    power_cycle();
+    st.x = 150;
+    st.y = 90;
+    host_frame();
+    check("main: the bars are the steps that sound", bars_match());
+    was = area_sum();
+    host_turn(EN_K4, -10);
+    host_frame();
+    check("main: fills change them", area_sum() != was && bars_match());
+    for (pat = 0, d = 0; d < NDRUM; d++)
+        pat += count_steps(d);
+    host_turn(EN_K3, 63);
+    host_frame();
+    for (now = 0, d = 0; d < NDRUM; d++)
+        now += count_steps(d);
+    check("main: chaos changes them at once, stopped too", now > pat && bars_match());
+    st.over[1][3] = STEP_ACCENT;
+    host_frame();
+    check("main: a step override shows", bars_match());
+    page_shot("main_chaos");
+    was = area_sum();
+    tap_key(BLACK[0]);
+    check("main: a mute dims its drum", area_sum() != was);
+    tap_key(BLACK[0]);
+    check("main: unmuted, as before", area_sum() == was);
+    memcpy(dice, (const void *)seq.dice, sizeof dice);
+    tap(B_PLAY);
+    host_render(buf, CTL);
+    check("PLAY starts with the pattern shown", !memcmp(dice, (const void *)seq.dice, sizeof dice));
+    for (i = 0; i < 9u; i++)
+        to_next_step();
+    page_shot("main_play");
+    was = area_sum();
+    to_next_step();
+    host_frame();
+    check("playing: a step redraws the area only", area_sum() != was && host_blits == 2u);
+    for (i = 0; i < NSTEP; i++) {
+        to_next_step();
+        moved |= (uint32_t)memcmp(dice, (const void *)seq.dice, sizeof dice);
+    }
+    check("the next cycle: new chaos", moved != 0u);
     tap(B_PLAY);
 }
 
@@ -552,6 +636,7 @@ int main(void)
     scenes_playing();
     master();
     map();
+    pattern_screen();
     puts(failed ? "APP TEST FAILED" : "app test passed");
     return failed ? 1 : 0;
 }

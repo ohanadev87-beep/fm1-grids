@@ -1,7 +1,11 @@
 /* SPDX-License-Identifier: GPL-3.0-only
  * Copyright (C) 2026 ohanadev87-beep */
-/* The screens (main loop). Four strips, each drawn only when its signature changes: header 0..24, top 24..128,
- * bottom 128..216, footer 216..240. */
+/* The screens (main loop). On every page: the header 0..24 (scene, tempo, play state; a message takes its place), the
+ * page's own area 24..176 and under it the four parameters of KNOB 1..4, 176..240. Each is drawn only when its
+ * signature changes; the area is two blits (the canvas holds 124 rows): AREA_A rows, then the rest. */
+#define AREA_Y 24
+#define AREA_A 104
+#define AREA_H 152
 
 enum { PG_MAIN, PG_STEPS, PG_SOUND, PG_FX, PG_ENV, PG_LFO, PG_MATRIX, PG_GLOBAL, NPG };
 static const char *const PG_NAME[NPG] = {"MAP", "STEPS", "SOUND", "FX", "ENVELOPE", "LFO", "MATRIX", "GLOBAL"};
@@ -10,11 +14,9 @@ static struct {
     uint8_t page, sub;           /* sub: main knob page, sound page, or steps half */
     uint8_t lfo, slot;           /* the LFO / matrix row being edited */
     uint8_t target;              /* the scene PRESETS points at */
-    uint8_t fill_held;           /* black keys held on the main page: a bit per drum */
-    uint8_t flash;               /* drums that just hit: a bit per drum */
-    const char *msg;             /* a short message in the footer */
+    const char *msg;             /* a short message in the header */
     uint32_t msg_until;
-    uint32_t sig[4];
+    uint32_t sig[3];             /* header, area, parameters */
 } ui;
 
 static const uint16_t DRUM_COL[NDRUM] = {RGB(255, 90, 70), RGB(255, 180, 40), RGB(230, 230, 70),
@@ -45,13 +47,23 @@ static void join(char *d, const char *a, int32_t v)      /* "a v" */
     put_num(d + n, v);
 }
 
-static void card(uint32_t i, const char *label, const char *value)     /* what KNOB i+1 does, in the bottom strip */
+/* what KNOB i + 1 does: label and value, and for a value of 0 .. 255 a gauge under them (level < 0: none) */
+static void card_full(uint32_t i, const char *label, const char *value, int32_t level, uint16_t colour)
 {
     int32_t x = 4 + (int32_t)i * 59;
-    cv_rrect(x, 30, 55, 50, 4, T_RAISE, T_BG);
-    cv_text_in(x, 36, 55, &AF_S, label, T_MID, T_RAISE);
-    cv_text_in(x, 56, 55, &AF_S, value, T_TEXT, T_RAISE);
+    cv_rrect(x, 4, 55, 56, 4, T_RAISE, T_BG);
+    cv_text_in(x, 9, 55, &AF_S, label, level < 0 ? T_MID : colour, T_RAISE);
+    if (text_w(&AF_M, value) <= 51)
+        cv_text_in(x, 27, 55, &AF_M, value, T_TEXT, T_RAISE);
+    else                                         /* a long name */
+        cv_text_in(x, 29, 55, &AF_S, value, T_TEXT, T_RAISE);
+    if (level >= 0) {
+        cv_rect(x + 6, 51, 43, 3, T_BG);
+        cv_rect(x + 6, 51, level * 43 / 255, 3, colour);
+    }
 }
+
+static void card(uint32_t i, const char *label, const char *value) { card_full(i, label, value, -1, 0); }
 
 static void card_num(uint32_t i, const char *label, int32_t v)
 {
@@ -60,18 +72,18 @@ static void card_num(uint32_t i, const char *label, int32_t v)
     card(i, label, b);
 }
 
-static void draw_header(void)
+static void card_level(uint32_t i, const char *label, int32_t v, uint16_t colour)
 {
-    char b[32];
-    cv_begin(240, 24, T_BG);
-    cv_text(6, 4, &AF_M, PG_NAME[ui.page], T_TEXT);
-    join(b, "SCENE", ui.target + 1);
-    cv_text(92, 6, &AF_S, b, ui.target == st.scene ? T_MID : T_ACCENT);
-    put_num(b, st.bpm);
-    cv_text(170, 6, &AF_S, b, T_MID);
-    cv_text(198, 6, &AF_S, seq.rec ? "REC" : seq.play ? "PLAY" : "STOP",
-            seq.rec ? T_REC : seq.play ? T_ACCENT : T_DIM);
-    cv_blit(0, 0);
+    char b[12];
+    put_num(b, v);
+    card_full(i, label, b, v, colour);
+}
+
+static void cards_fills(void)
+{
+    uint32_t d;
+    for (d = 0; d < NDRUM; d++)
+        card_level(d, DRUM_NAME[d], st.fill[d], DRUM_COL[d]);
 }
 
 static const char *style_name(void)              /* the nearest of the map's 4 x 4 rhythms */
@@ -79,45 +91,81 @@ static const char *style_name(void)              /* the nearest of the map's 4 x
     return STYLE_NAME[(st.y * 3u + 127u) / 255u][(st.x * 3u + 127u) / 255u];
 }
 
-static void draw_map(void)
+static void draw_header(void)
 {
     char b[32];
-    uint32_t i, j;
-    uint32_t ci = map_pos(st.x) >> 8, cj = map_pos(st.y) >> 8;    /* the blended nodes: ci, ci + 1 x cj, cj + 1 */
+    cv_begin(240, 24, T_BG);
+    if (ui.msg)
+        cv_text_in(0, 5, 240, &AF_S, ui.msg, T_ACCENT, T_BG);
+    else {
+        if (ui.page == PG_MAIN)
+            cv_text(4, 6, &AF_S, style_name(), T_MID);
+        else
+            cv_text(4, 4, &AF_M, PG_NAME[ui.page], T_TEXT);
+        join(b, "SCENE", ui.target + 1);
+        cv_text(100, 6, &AF_S, b, ui.target == st.scene ? T_TEXT : T_ACCENT);
+        put_num(b, st.bpm);
+        cv_text(168, 6, &AF_S, b, T_TEXT);
+        cv_text(200, 6, &AF_S, seq.play ? "PLAY" : "STOP",
+                seq.rec ? T_REC : seq.play ? T_ACCENT : T_MID);       /* red: REC is on */
+    }
+    cv_blit(0, 0);
+}
+
+/* The main page: the pattern as it sounds now (the map at X / Y with the fills, this cycle's chaos and the step
+ * overrides), four drums of 32 steps, over the map's grid with the place on it. Rectangles are clipped to the band
+ * being drawn; a text is drawn only in the band that holds it. */
+#define PAT_X 17                 /* left of it: the drums' names. 7 cells of 32 px, 32 steps of 7 px */
+#define PAT_ROW 38
+#define DOT_X (PAT_X + 15 + st.x * 192 / 255)    /* the place on the map: the nodes are the cells' middles */
+#define DOT_Y (10 + st.y * 130 / 255)
+
+static void draw_dot(int32_t cx, int32_t cy, int32_t r, uint16_t c)
+{
+    int32_t y, w;
+    for (y = -r; y <= r; y++) {
+        for (w = r; w * w + y * y > r * r + r; w--)
+            ;
+        cv_rect(cx - w, cy + y, 2 * w + 1, 1, c);
+    }
+}
+
+static void draw_map(void)
+{
+    uint16_t cell = ux_mix(T_BG, T_TEXT, 9), near = ux_mix(T_BG, T_TEXT, 19);
+    uint32_t i, j, ci = map_pos(st.x) >> 8, cj = map_pos(st.y) >> 8;     /* the blended nodes: ci, ci + 1 x cj, cj + 1 */
     ci = ci > MAP_N - 2u ? MAP_N - 2u : ci;
     cj = cj > MAP_N - 2u ? MAP_N - 2u : cj;
     for (j = 0; j < MAP_N; j++)
-        for (i = 0; i < MAP_N; i++)
-            cv_rect(8 + (int32_t)i * 14, 3 + (int32_t)j * 14, 13, 13, i - ci < 2u && j - cj < 2u ? T_DIM : T_RAISE);
-    cv_rrect(10 + st.x * 84 / 255, 5 + st.y * 84 / 255, 9, 9, 4, T_ACCENT, T_RAISE);    /* 84: six nodes of 14 */
-    cv_text(116, 6, &AF_M, style_name(), T_TEXT);
-    join(b, "X", st.x);
-    cv_text(116, 28, &AF_S, b, T_MID);
-    join(b, "Y", st.y);
-    cv_text(176, 28, &AF_S, b, T_MID);
-    join(b, "CHAOS", st.chaos);
-    cv_text(116, 46, &AF_S, b, T_MID);
-    join(b, "SWING", st.swing);
-    cv_text(116, 62, &AF_S, b, T_MID);
-    cv_text(116, 82, &AF_S, ui.sub ? "PAGE 2: FILLS" : "PAGE 1: MAP", T_THEME);
+        for (i = 0; i < MAP_N; i++) {
+            int32_t y = (int32_t)(j * AREA_H / MAP_N), y1 = (int32_t)((j + 1u) * AREA_H / MAP_N);
+            cv_rect(PAT_X + (int32_t)i * 32, y, 31, y1 - y - 1, i - ci < 2u && j - cj < 2u ? near : cell);
+        }
+    draw_dot(DOT_X, DOT_Y, 9, ux_mix(T_BG, T_ACCENT, 75));
 }
 
-static void draw_bars(void)
+static void draw_pattern(int32_t top, int32_t bottom)    /* the band's rows of the area */
 {
-    uint32_t d;
-    char b[8];
+    uint32_t d, s;
+    if (seq.play)
+        cv_rect(PAT_X + seq.step * 7, 0, 7, AREA_H, ux_mix(T_BG, T_TEXT, 38));
     for (d = 0; d < NDRUM; d++) {
-        int32_t x = 6 + (int32_t)d * 59, h = st.fill[d] * 40 / 255;      /* under one another: bar d, KNOB d + 1 */
-        int muted = (st.mutes >> d) & 1u, full = (ui.fill_held >> d) & 1u;
-        cv_rect(x, 16, 51, 40, T_RAISE);
-        if (full)
-            h = 40;
-        cv_rect(x, 56 - h, 51, h, muted ? T_DIM : DRUM_COL[d]);
-        cv_rect(x, 60, 51, 4, (ui.flash >> d) & 1u ? DRUM_COL[d] : T_BG);
-        cv_text_in(x, 68, 51, &AF_S, DRUM_NAME[d], muted ? T_DIM : T_TEXT, T_BG);
-        put_num(b, st.fill[d]);
-        cv_text_in(x, 0, 51, &AF_S, muted ? "MUTE" : full ? "FILL" : b, muted ? T_MID : T_TEXT, T_BG);
+        int32_t y = (int32_t)d * PAT_ROW, base = y + 35;
+        int muted = (st.mutes >> d) & 1u;
+        uint16_t full = muted ? T_DIM : DRUM_COL[d], soft = muted ? T_DIM : ux_mix(T_BG, DRUM_COL[d], 70);
+        if (y + 12 >= top && y + 27 <= bottom)
+            cv_text_in(0, y + 12, PAT_X, &AF_S, DRUM_NAME[d], full, T_BG);
+        for (s = 0; s < NSTEP; s++) {
+            int32_t x = PAT_X + 1 + (int32_t)s * 7;
+            uint32_t vel = step_vel(d, s);
+            int32_t h = vel == 0u ? 2 : vel > VEL_NORMAL ? 30 : 18;
+            cv_rect(x, base - h, 5, h, vel == 0u ? (s & 3u ? T_DIM : T_MID)
+                                       : seq.play && seq.step == s && !muted ? T_TEXT
+                                       : vel > VEL_NORMAL ? full : soft);
+        }
     }
+    draw_dot(DOT_X, DOT_Y, 4, T_BG);             /* the place's middle over the bars: never lost behind them */
+    draw_dot(DOT_X, DOT_Y, 3, T_TEXT);
 }
 
 static uint16_t step_colour(uint32_t d, uint32_t s)
@@ -128,35 +176,34 @@ static uint16_t step_colour(uint32_t d, uint32_t s)
     return step_vel(d, s) ? T_DIM : T_RAISE;          /* AUTO: does the map play it? */
 }
 
-static void draw_steps_top(void)
+static void draw_steps(int32_t top)              /* top: 0 or AREA_A, the band */
 {
     char b[32];
     uint32_t i, d = st.drum, half = ui.sub * 16u;
-    cv_text(6, 2, &AF_M, DRUM_NAME[d], DRUM_COL[d]);
-    cv_text(40, 4, &AF_S, ui.sub ? "STEPS 17-32" : "STEPS 1-16", T_MID);
-    cv_text(150, 4, &AF_S, style_name(), T_MID);
-    for (i = 0; i < 16u; i++) {
-        int32_t x = 6 + (int32_t)(i % 8u) * 29, y = 24 + (int32_t)(i / 8u) * 38;
-        uint32_t s = half + i;
-        cv_rect(x, y, 26, 30, step_colour(d, s));
-        cv_frame(x, y, 26, 30, seq.play && seq.step == s ? T_ACCENT : T_DIM);
-        put_num(b, (int32_t)s + 1);
-        cv_text_in(x, y + 9, 26, &AF_S, b,
-                   st.over[d][s] == STEP_ON || st.over[d][s] == STEP_ACCENT ? T_BG : T_TEXT, step_colour(d, s));
+    if (!top) {
+        cv_text(6, 2, &AF_M, DRUM_NAME[d], DRUM_COL[d]);
+        cv_text(40, 4, &AF_S, ui.sub ? "STEPS 17-32" : "STEPS 1-16", T_MID);
+        cv_text(150, 4, &AF_S, style_name(), T_MID);
+        for (i = 0; i < 16u; i++) {
+            int32_t x = 6 + (int32_t)(i % 8u) * 29, y = 23 + (int32_t)(i / 8u) * 31;
+            uint32_t s = half + i;
+            cv_rect(x, y, 26, 28, step_colour(d, s));
+            cv_frame(x, y, 26, 28, seq.play && seq.step == s ? T_ACCENT : T_DIM);
+            put_num(b, (int32_t)s + 1);
+            cv_text_in(x, y + 7, 26, &AF_S, b,
+                       st.over[d][s] == STEP_ON || st.over[d][s] == STEP_ACCENT ? T_BG : T_TEXT, step_colour(d, s));
+        }
     }
-}
-
-static void draw_steps_bottom(void)
-{
-    uint32_t d, i, half = ui.sub * 16u;
-    for (d = 0; d < NDRUM; d++) {
-        int32_t y = 4 + (int32_t)d * 21;
-        cv_text(6, y + 1, &AF_S, DRUM_NAME[d], d == st.drum ? DRUM_COL[d] : T_DIM);
+    for (d = 0; d < NDRUM; d++) {                /* every drum small: the first in the upper band, the rest below */
+        int32_t y = 89 + (int32_t)d * 16;
+        if ((y >= AREA_A) != (top != 0))
+            continue;
+        cv_text(6, y - 1, &AF_S, DRUM_NAME[d], d == st.drum ? DRUM_COL[d] : T_DIM);
         for (i = 0; i < 16u; i++) {
             int32_t x = 32 + (int32_t)i * 12;
-            cv_rect(x, y, 10, 16, step_colour(d, half + i));
+            cv_rect(x, y, 10, 12, step_colour(d, half + i));
             if (seq.play && seq.step == half + i)
-                cv_frame(x, y, 10, 16, T_ACCENT);
+                cv_frame(x, y, 10, 12, T_ACCENT);
         }
     }
 }
@@ -168,36 +215,37 @@ static void draw_title(const char *name, const char *detail)   /* a drum page's 
     cv_text(8, 26, &AF_S, detail, T_MID);
 }
 
-static void draw_matrix(uint32_t first)          /* four rows of the table per strip */
+static void draw_matrix(uint32_t first, uint32_t n)      /* rows of the table from the band's top */
 {
     char b[16];
     uint32_t r;
-    for (r = 0; r < 4u; r++) {
-        const uint8_t *m = st.mat[first + r];
-        uint16_t bg = first + r == ui.slot ? T_RAISE : T_BG;
-        int32_t y = (int32_t)r * 21 + 2;
-        cv_rect(2, y, 236, 19, bg);
-        put_num(b, (int32_t)(first + r) + 1);
-        cv_text_on(6, y + 3, &AF_S, b, T_MID, bg);
-        cv_text_on(22, y + 3, &AF_S, SRC_NAME[m[MX_SRC]], T_TEXT, bg);
-        cv_text_on(94, y + 3, &AF_S, DST_NAME[m[MX_DST]], T_TEXT, bg);
-        cv_text_on(166, y + 3, &AF_S, DRUM_NAME[m[MX_DRUM]], DRUM_COL[m[MX_DRUM]], bg);
+    for (r = first; r < first + n; r++) {
+        const uint8_t *m = st.mat[r];
+        uint16_t bg = r == ui.slot ? T_RAISE : T_BG;
+        int32_t y = (first ? AREA_A : 0) + (int32_t)(r - first) * 17;
+        cv_rect(2, y, 236, 16, bg);
+        put_num(b, (int32_t)r + 1);
+        cv_text_on(6, y + 1, &AF_S, b, T_MID, bg);
+        cv_text_on(22, y + 1, &AF_S, SRC_NAME[m[MX_SRC]], T_TEXT, bg);
+        cv_text_on(94, y + 1, &AF_S, DST_NAME[m[MX_DST]], T_TEXT, bg);
+        cv_text_on(166, y + 1, &AF_S, DRUM_NAME[m[MX_DRUM]], DRUM_COL[m[MX_DRUM]], bg);
         put_num(b, (int32_t)m[MX_AMT] - 64);
-        cv_text_r(234, y + 3, &AF_S, b, T_THEME, bg);
+        cv_text_r(234, y + 1, &AF_S, b, T_THEME, bg);
     }
 }
 
-static void draw_top(void)
+static void draw_area(void)
 {
     char b[32];
     uint32_t d = st.drum, i;
-    cv_begin(240, 104, T_BG);
+    cv_begin(240, AREA_A, T_BG);
     switch (ui.page) {
     case PG_MAIN:
         draw_map();
+        draw_pattern(0, AREA_A);
         break;
     case PG_STEPS:
-        draw_steps_top();
+        draw_steps(0);
         break;
     case PG_SOUND:
         draw_title("BASIC", "MORE ENGINES SOON");
@@ -237,31 +285,53 @@ static void draw_top(void)
         break;
     }
     case PG_MATRIX:
-        draw_matrix(0);
+        draw_matrix(0, 6);
         break;
     default:
-        cv_text(8, 4, &AF_M, "GLOBAL", T_TEXT);
         join(b, "SWING (SELECT):", st.swing);
-        cv_text(8, 26, &AF_S, b, T_MID);
-        cv_text(8, 44, &AF_S, gl.trs_in ? "TRS MIDI IN: ON (ALGORITHM)" : "TRS MIDI IN: OFF (ALGORITHM)", T_MID);
-        cv_text(8, 62, &AF_S, "MIDI CLOCK SYNC: SOON", T_DIM);
-        cv_text(8, 82, &AF_S, APP_NAME " " APP_VERSION, T_MID);
+        cv_text(8, 6, &AF_S, b, T_MID);
+        cv_text(8, 26, &AF_S, gl.trs_in ? "TRS MIDI IN: ON (ALGORITHM)" : "TRS MIDI IN: OFF (ALGORITHM)", T_MID);
+        cv_text(8, 46, &AF_S, "MIDI CLOCK SYNC: SOON", T_DIM);
+        cv_text(8, 76, &AF_S, APP_NAME " " APP_VERSION, T_MID);
         break;
     }
-    cv_blit(0, 24);
+    cv_blit(0, AREA_Y);
+
+    cv_begin(240, AREA_H - AREA_A, T_BG);
+    cv_oy = -AREA_A;
+    if (ui.page == PG_MAIN) {
+        draw_map();
+        draw_pattern(AREA_A, AREA_H);
+    } else if (ui.page == PG_STEPS)
+        draw_steps(AREA_A);
+    else if (ui.page == PG_MATRIX)
+        draw_matrix(6, 2);
+    cv_oy = 0;
+    cv_blit(0, AREA_Y + AREA_A);
 }
 
-static void draw_bottom(void)
+static void draw_params(void)                    /* the four parameters of the page, KNOB 1..4 */
 {
     uint32_t d = st.drum;
     const uint8_t *p = st.snd[d];
-    cv_begin(240, 88, T_BG);
+    cv_begin(240, 64, T_BG);
     switch (ui.page) {
     case PG_MAIN:
-        draw_bars();
+        if (ui.sub)
+            cards_fills();
+        else {
+            int32_t sum = 0;
+            uint32_t i;
+            for (i = 0; i < NDRUM; i++)
+                sum += st.fill[i];
+            card_level(0, "X", st.x, T_ACCENT);
+            card_level(1, "Y", st.y, T_ACCENT);
+            card_level(2, "CHAOS", st.chaos, T_THEME);
+            card_level(3, "FILLS", sum / (int32_t)NDRUM, T_THEME);       /* all four: their mean */
+        }
         break;
     case PG_STEPS:
-        draw_steps_bottom();
+        cards_fills();
         break;
     case PG_SOUND:
         if (ui.sub) {
@@ -295,7 +365,10 @@ static void draw_bottom(void)
         break;
     }
     case PG_MATRIX:
-        draw_matrix(4);
+        card(0, "DEST", DST_NAME[st.mat[ui.slot][MX_DST]]);
+        card(1, "DRUM", DRUM_NAME[st.mat[ui.slot][MX_DRUM]]);
+        card_num(2, "AMOUNT", (int32_t)st.mat[ui.slot][MX_AMT] - 64);
+        card(3, "SOURCE", SRC_NAME[st.mat[ui.slot][MX_SRC]]);
         break;
     default:
         card_num(0, "TEMPO", st.bpm);
@@ -304,64 +377,46 @@ static void draw_bottom(void)
         card(3, "NOTES", gl.note_out ? "ON" : "OFF");
         break;
     }
-    cv_blit(0, 128);
-}
-
-static void draw_footer(void)
-{
-    cv_begin(240, 24, T_BG);
-    if (ui.msg)
-        cv_text_in(0, 5, 240, &AF_S, ui.msg, T_ACCENT, T_BG);
-    else if (ui.page == PG_MATRIX)
-        cv_text_in(0, 5, 240, &AF_S, "K1 DEST  K2 DRUM  K3 AMOUNT  SOON", T_DIM, T_BG);
-    else if (ui.page == PG_MAIN)
-        cv_text_in(0, 5, 240, &AF_S,
-                   ui.sub ? "K1 BD   K2 SD   K3 HH   K4 PC" : "K1 X   K2 Y   K3 CHAOS   K4 FILLS", T_DIM, T_BG);
-    cv_blit(0, 216);
+    cv_blit(0, AREA_Y + AREA_H);
 }
 
 static void ui_draw(void)
 {
-    uint32_t h = HASH0, v[9], hv[6], i;
-    v[0] = ui.page;
-    v[1] = ui.sub;
-    v[2] = ui.lfo;
-    v[3] = ui.slot;
-    v[4] = ui.fill_held;
-    v[5] = ui.flash;
-    v[6] = seq.play ? 1u + seq.step : 0u;
-    v[7] = seq.rec;
-    v[8] = hash_bytes(HASH0, (const void *)seq.offset, sizeof seq.offset);     /* chaos moves the map's steps */
-    h = hash_bytes(hash_bytes(hash_bytes(h, &st, sizeof st), &gl, sizeof gl), v, sizeof v);
-    hv[0] = ui.page;
-    hv[1] = ui.target;
-    hv[2] = st.scene;
-    hv[3] = st.bpm;
-    hv[4] = seq.play;
-    hv[5] = seq.rec;
+    uint32_t v[6], a[5], h, i;
+    const void *name = ui.page == PG_MAIN ? style_name() : 0;
     if (app_redraw) {
         app_redraw = 0;
         lcd_fill(0, 0, 240, 240, T_BG);
-        for (i = 0; i < 4u; i++)
+        for (i = 0; i < 3u; i++)
             ui.sig[i] = 0;
     }
-    i = hash_bytes(HASH0, hv, sizeof hv);
-    if (i != ui.sig[0]) {
-        ui.sig[0] = i;
+    v[0] = ui.page;
+    v[1] = ui.target;
+    v[2] = st.scene;
+    v[3] = st.bpm;
+    v[4] = seq.play;
+    v[5] = seq.rec;
+    h = hash_bytes(HASH0, v, sizeof v);
+    h = hash_bytes(hash_bytes(h, &ui.msg, sizeof ui.msg), &name, sizeof name);
+    if (h != ui.sig[0]) {
+        ui.sig[0] = h;
         draw_header();
     }
-    /* the strips redraw one a frame at most when both change: a blit of either is ~30 ms */
+    a[0] = ui.page;
+    a[1] = ui.sub;
+    a[2] = ui.lfo;
+    a[3] = ui.slot;
+    h = hash_bytes(hash_bytes(hash_bytes(HASH0, &st, sizeof st), &gl, sizeof gl), a, 4u * sizeof a[0]);
+    if (h != ui.sig[2]) {                        /* the parameters: not with every step */
+        ui.sig[2] = h;
+        draw_params();
+    }
+    if (ui.page == PG_MAIN || ui.page == PG_STEPS) {     /* the pages that show the pattern: the playhead, chaos */
+        a[4] = seq.play ? 1u + seq.step : 0u;
+        h = hash_bytes(hash_bytes(h, &a[4], sizeof a[4]), (const void *)seq.dice, sizeof seq.dice);
+    }
     if (h != ui.sig[1]) {
         ui.sig[1] = h;
-        draw_top();
-    }
-    if (h != ui.sig[2]) {
-        ui.sig[2] = h;
-        draw_bottom();
-    }
-    i = hash_bytes(hash_bytes(HASH0, &ui.msg, sizeof ui.msg), v, 2u * sizeof v[0]);    /* page, sub */
-    if (i != ui.sig[3]) {
-        ui.sig[3] = i;
-        draw_footer();
+        draw_area();
     }
 }

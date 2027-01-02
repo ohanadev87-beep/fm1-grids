@@ -38,6 +38,7 @@ static void app_init(void)
     palette_set(PALETTE_HICON);
     global_load();
     state_load(SLOT_STATE, &st);
+    seq_chaos();
     ui.page = PG_MAIN;
     ui.sub = 0;
     ui.target = st.scene;

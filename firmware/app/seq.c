@@ -9,13 +9,13 @@ static const uint8_t DRUM_NOTE[NDRUM] = {36, 38, 42, 37};
 static struct {
     /* main loop -> ISR */
     volatile uint8_t play, rec, roll, stop_req;
-    volatile uint8_t full;          /* a bit per drum: full fill while its black key is held */
-    volatile uint8_t pad[NDRUM];     /* counts up per pad press; the ISR compares with pad_seen */
+    volatile uint8_t pad[NDRUM];     /* counts up per hit by hand; the ISR compares with pad_seen (no key does it at
+                                      * present: the white keys are kept for later functions) */
     volatile uint8_t scene_req;      /* scene_next is complete: the next step takes it and clears this */
     /* ISR -> main loop */
     volatile uint8_t step;           /* the step sounding now, 0 .. 31 */
     volatile uint8_t hits[NDRUM];    /* counts every hit (the screen's and LEDs' flashes) */
-    volatile uint8_t offset[NDRUM];  /* chaos: added to the drum's levels for one pattern cycle */
+    volatile uint8_t dice[NDRUM];    /* chaos: a random number per drum for one pattern cycle (chaos_offset) */
     /* the ISR's own */
     uint8_t pad_seen[NDRUM], running;
     uint32_t acc, roll_acc, rnd;
@@ -57,7 +57,10 @@ static __attribute__((noinline)) uint32_t map_blend(uint32_t d, uint32_t s)
     return (top * (256u - fy) + bottom * fy) >> 16;
 }
 
-/* what step s of drum d does, mutes aside: 0 = silent, else the velocity (also what the STEPS page shows) */
+/* what chaos adds to drum d's levels in this cycle, 0 .. 63: the knob acts at once, on the screen and in the sound */
+static uint32_t chaos_offset(uint32_t d) { return (uint32_t)seq.dice[d] * st.chaos >> 10; }
+
+/* what step s of drum d does, mutes aside: 0 = silent, else the velocity (also what the screens show) */
 static __attribute__((noinline)) uint32_t step_vel(uint32_t d, uint32_t s)
 {
     uint32_t o = st.over[d][s], level, fill;
@@ -65,33 +68,31 @@ static __attribute__((noinline)) uint32_t step_vel(uint32_t d, uint32_t s)
         return o == STEP_ON ? VEL_NORMAL : o == STEP_ACCENT ? VEL_ACCENT : 0u;
     level = map_blend(d, s);
     if (level)
-        level += seq.offset[d];
+        level += chaos_offset(d);
     level = level > 255u ? 255u : level;
-    fill = (seq.full >> d) & 1u ? 255u : st.fill[d];
+    fill = st.fill[d];
     if (level <= 255u - fill)
         return 0;
     return level > 192u ? VEL_ACCENT : VEL_NORMAL;
 }
 
-static __attribute__((noinline)) void seq_chaos(void)    /* a new offset per drum, 0 .. 63 at full chaos */
+static __attribute__((noinline)) void seq_chaos(void)    /* new dice: at power-on and at the end of every cycle */
 {
     uint32_t d;
     for (d = 0; d < NDRUM; d++) {
         seq.rnd = seq.rnd * 1664525u + 1013904223u;
-        seq.offset[d] = (uint8_t)((seq.rnd >> 24) * st.chaos >> 10);
+        seq.dice[d] = (uint8_t)(seq.rnd >> 24);
     }
 }
 
 static __attribute__((noinline)) void seq_step(uint32_t s)
 {
-    uint32_t d, scene = seq.scene_req;
+    uint32_t d;
     seq.step = (uint8_t)s;
-    if (scene) {                     /* before the step is played: it is the new scene's first */
+    if (seq.scene_req) {                     /* before the step is played: it is the new scene's first */
         st = scene_next;
         seq.scene_req = 0;
     }
-    if (!s || scene)                 /* (the old scene's offsets would last to the end of the cycle) */
-        seq_chaos();
     for (d = 0; d < NDRUM; d++) {
         uint32_t vel = (st.mutes >> d) & 1u ? 0u : step_vel(d, s);
         if (vel)
@@ -142,6 +143,8 @@ static void seq_block(uint32_t n)
         seq.acc += n * st.bpm * 100u;
         if (seq.acc >= len) {
             seq.acc -= len;
+            if (seq.step == NSTEP - 1u)          /* (PLAY keeps the dice: what starts is what the screen showed) */
+                seq_chaos();
             seq_step((seq.step + 1u) % NSTEP);
         }
     }

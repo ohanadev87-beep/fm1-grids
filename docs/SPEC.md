@@ -15,8 +15,9 @@ Drums: 1 kick (BD), 2 snare (SD), 3 hi-hat (HH), 4 perc (PC).
   (49 × 4 × 32 = 6 KB of flash).
 - X and Y are 0..255. The level of a step is the bilinear blend of the four surrounding nodes.
 - Fill (density) per drum, 0..255: a step fires when its level is above 255 − fill. Levels above 192 are accented.
-- Chaos, 0..255: at the start of each pattern cycle every drum gets a random offset (up to 63 at full chaos) added to
-  its levels; steps at level 0 stay silent.
+- Chaos, 0..255: at the start of each pattern cycle every drum gets a new random number, and chaos sets how much of it
+  (up to 63) is added to its levels; steps at level 0 stay silent. The knob acts at once, and PLAY starts with the
+  pattern that the screen shows.
 - Swing 50..75 %. Tempo 40..240 BPM.
 - Step overrides (per scene): each step of each drum is AUTO (from the map), ON, ACCENT or OFF.
 - The map is built as Grids' is: no axis has a name, every place is a groove, near places are alike and the corners
@@ -39,11 +40,9 @@ Keys, F3..G5: 16 white, 11 black.
 
 | Control | Main page | Other pages |
 | --- | --- | --- |
-| White keys 1–4 | Mute / unmute drum 1–4 | Same, except on STEPS |
-| White keys 5–8 | Play drum 1–4 by hand | Same, except on STEPS |
-| White keys 1–16 | (see above) | STEPS: cycle a step AUTO → ON → ACCENT → OFF |
-| Black keys 1–4 | Hold: full fill for that drum | Select drum 1–4 |
-| SELECT | Map X | Sound, FX, ENV: select drum. LFO: select LFO. MATRIX: select slot. GLOBAL: swing |
+| Black keys 1–4 | Mute / unmute drum 1–4 (lit: heard) | Same |
+| White keys 1–16 | Kept for later functions | STEPS: cycle a step AUTO → ON → ACCENT → OFF |
+| SELECT | Map X | Steps, sound, FX, ENV: select drum. LFO: select LFO. MATRIX: select slot. GLOBAL: swing |
 | ALGORITHM | Map Y | Sound: engine. FX: effect type. MATRIX: source |
 | PRESETS | Choose a scene (loads it) | Same |
 | KNOB 1–4 | Page 1: X, Y, chaos, all fills. Page 2: fill of drums 1–4 | The page's four parameters |
@@ -60,7 +59,7 @@ Keys, F3..G5: 16 white, 11 black.
 | SEQ | STEPS page |
 | GLO | GLOBAL page (tempo, MIDI, options) |
 | PLAY | Start / stop |
-| REC | While playing, pad hits are written as step overrides |
+| REC | While playing, hits by hand are written as step overrides (no key plays a drum at present) |
 | ARP | Hold: roll the selected drum in 16th notes |
 | SAVE | Hold 1 s: save to the shown scene. Hold and turn PRESETS: choose another target slot; release to save |
 | OCT− / OCT+ | Previous / next sub-page; on STEPS, steps 1–16 / 17–32 |
@@ -78,15 +77,19 @@ in.
 
 ## Screens (240 × 240, black background with the HI-CON palette, one colour per drum)
 
-- **Main:** the 7 × 7 map with a cursor at X / Y and the style name; four fill bars with mute marks and hit flashes;
-  scene number, tempo, play state; page 1 / 2 marking the four values on the knobs.
-- **Steps:** 32 steps of the selected drum (16 at a time) showing level, hit, accent, override and playhead; small
-  rows for the other drums.
+On every page: at the top the page's name (main: the nearest rhythm's), scene, tempo and play state (red: REC is on); at the bottom the
+four parameters of KNOB 1–4. A short message takes the top line's place. Between them:
+
+- **Main:** the pattern as it sounds now, 32 steps of the four drums, from the map, the fills, this cycle's chaos and the
+  step overrides: a tall bar is an accent, a short one a normal hit, a dash silence. Muted drums are grey. Behind it the
+  7 × 7 map's grid with a dot at X / Y and the four nodes around it lighter; the playhead while playing.
+- **Steps:** 32 steps of the selected drum (16 at a time) showing hit, accent, override and playhead; small rows for all
+  drums. The knobs are the four fills.
 - **Sound:** drum, engine; page 1: tune, decay, tone, colour; page 2: level, pan.
 - **FX:** drum, effect type, up to four parameters.
 - **Envelope:** amplitude envelope (attack, decay) and modulation envelope (attack, decay) of the drum, drawn.
 - **LFO:** LFO 1 or 2: shape, rate, sync, phase reset; waveform drawn.
-- **Matrix:** a table of 8 slots: source, destination, drum, amount.
+- **Matrix:** a table of 8 slots: source, destination, drum, amount; the selected one's are on the knobs.
 - **Global:** tempo, clock source (auto / internal), MIDI channel, note output on / off, TRS MIDI in.
 
 ## Sound
