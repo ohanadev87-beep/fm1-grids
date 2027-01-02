@@ -61,8 +61,8 @@ KNOB 4 on the main page 1 moves all four fills together and keeps their balance:
 while the others go on, and the balance comes back when the knob does. Changing one fill, or loading a scene, starts a
 new balance.
 
-PRESETS loads a scene as it is turned; while playing, the change happens at the next bar. Unsaved edits of the
-previous scene are lost on loading. Turning to an empty slot loads nothing: what is playing stays, ready to be saved
+PRESETS loads a scene as it is turned; while playing, the next step is the new scene's first and the
+pattern goes on from its place. Unsaved edits of the previous scene are lost on loading. Turning to an empty slot loads nothing: what is playing stays, ready to be saved
 there. On the GLOBAL page KNOB 1..4 are tempo, clock source, MIDI channel and note output; ALGORITHM switches TRS MIDI
 in.
 

@@ -19,16 +19,14 @@ static struct {
     uint8_t save_held, save_turned;
     uint32_t state_hash, saved_hash; /* the state as last seen / as in slot 0 */
     uint32_t change_ms;
-    uint8_t pending;                 /* a scene waiting for the next bar */
+    uint8_t pending;                 /* a scene waiting for the next step (seq.scene_req) */
     int32_t pot;                     /* MASTER as last taken */
-    uint8_t last_step;
     uint8_t hits[NDRUM];
     uint32_t flash_until[NDRUM];
     uint8_t fill_base[NDRUM];        /* the fills' balance that KNOB 4 shifts (fills_turn) */
     uint8_t fill_seen[NDRUM];        /* the fills as it left them */
     int32_t fill_shift;
 } ctl;
-static state_t scene_next;
 static char msg_buf[24];
 
 static void message(const char *what, int32_t n)
@@ -84,13 +82,17 @@ static void fills_turn(int32_t steps)
     }
 }
 
-static void scene_apply(void)
+static void scene_cancel(void)       /* before anything writes scene_next: the ISR no longer takes it */
 {
-    uint8_t scene = ui.target;
-    st = scene_next;
-    st.scene = scene;
-    fills_rebase();
+    seq.scene_req = 0;
     ctl.pending = 0;
+}
+
+static void scene_apply(void)        /* stopped: at once */
+{
+    scene_cancel();
+    st = scene_next;
+    fills_rebase();
 }
 
 static void scene_select(int32_t steps)
@@ -104,20 +106,25 @@ static void scene_select(int32_t steps)
         ctl.save_turned = 1;
         return;
     }
-    ctl.pending = 0;
+    scene_cancel();
     if (!state_load(SLOT_SCENE + t, &scene_next)) {
         st.scene = t;                /* an empty slot keeps what is playing, ready to be saved there */
         message("EMPTY SCENE", t + 1);
-    } else if (seq.play)
+        return;
+    }
+    scene_next.scene = t;
+    if (seq.play) {
         ctl.pending = 1;
-    else
+        __asm__ volatile("" ::: "memory");       /* scene_next is written before the ISR may take it */
+        seq.scene_req = 1;
+    } else
         scene_apply();
 }
 
 static void scene_save(void)
 {
+    scene_cancel();
     st.scene = ui.target;
-    ctl.pending = 0;
     if (store_save(SLOT_SCENE + ui.target, APP_ID, &st, sizeof st))
         message("SAVE FAILED", -1);
     else
@@ -335,9 +342,11 @@ static void housekeeping(void)
     }
     if (ui.msg && (int32_t)(fm1_ms - ui.msg_until) >= 0)
         ui.msg = 0;
-    if (ctl.pending && (!seq.play || (seq.step < ctl.last_step)))
+    if (ctl.pending && !seq.scene_req) {         /* the ISR took it */
+        ctl.pending = 0;
+        fills_rebase();
+    } else if (ctl.pending && !seq.play)         /* stopped before the next step */
         scene_apply();
-    ctl.last_step = seq.step;
 
     h = hash_bytes(hash_bytes(HASH0, &st, sizeof st), &gl, sizeof gl);
     if (h != ctl.state_hash) {

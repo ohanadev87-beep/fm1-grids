@@ -361,6 +361,66 @@ static void sound(void)
     check("PLAY again: stopped", !seq.running);
 }
 
+/* ---------------------------------------------------------------- scenes while playing --- */
+static void to_next_step(void)           /* renders up to and into the next step */
+{
+    uint32_t was = seq.step, i;
+    for (i = 0; i < FS / CTL && seq.step == was; i++)
+        host_render(buf, CTL);
+}
+
+static void scenes_playing(void)
+{
+    uint32_t d, s, hits, step;
+    host_nor_erase();
+    power_cycle();
+    for (d = 0; d < NDRUM; d++)
+        st.fill[d] = 0;                  /* scene 1: silent, full chaos */
+    st.chaos = 255;
+    store_save(SLOT_SCENE, APP_ID, &st, sizeof st);
+    scene_next = st;                     /* scene 2: the kick on every step, no chaos */
+    scene_next.x = 50;
+    scene_next.chaos = 0;
+    for (s = 0; s < NSTEP; s++)
+        scene_next.over[0][s] = STEP_ON;
+    store_save(SLOT_SCENE + 1, APP_ID, &scene_next, sizeof scene_next);
+
+    tap(B_PLAY);
+    host_render(buf, CTL);
+    for (s = 0; s < 5u; s++)
+        to_next_step();
+    step = seq.step;
+    hits = seq.hits[0];
+    host_turn(EN_PRESET, 1);
+    host_frame();
+    host_render(buf, CTL);
+    host_frame();
+    check("playing: PRESETS waits while the step lasts",
+          seq.step == step && ctl.pending && st.scene == 0 && st.x == 128 && seq.hits[0] == (uint8_t)hits);
+    to_next_step();
+    check("the next step is the new scene's first", st.scene == 1 && st.x == 50 && seq.hits[0] == (uint8_t)(hits + 1u));
+    check("the pattern goes on from its place", seq.step == step + 1u);
+    check("the old scene's chaos is gone", !(seq.offset[0] | seq.offset[1] | seq.offset[2] | seq.offset[3]));
+    host_frame();
+    check("the change is done: nothing waits", !ctl.pending && !seq.scene_req && ui.target == 1);
+
+    host_turn(EN_PRESET, -1);
+    host_frame();
+    host_turn(EN_PRESET, 1);
+    host_frame();
+    host_turn(EN_PRESET, -1);
+    host_frame();
+    to_next_step();
+    check("turned to and fro within a step: the last choice", st.scene == 0 && st.x == 128);
+    host_frame();
+    host_turn(EN_PRESET, 1);
+    host_frame();
+    tap(B_PLAY);
+    check("stopped before the next step: changed at once",
+          st.scene == 1 && st.x == 50 && !ctl.pending && !seq.scene_req);
+    host_render(buf, CTL);
+}
+
 /* ---------------------------------------------------------------- the map --- */
 static uint32_t count_steps(uint32_t d)
 {
@@ -435,6 +495,7 @@ int main(void)
     controls();
     persistence();
     sound();
+    scenes_playing();
     master();
     map();
     puts(failed ? "APP TEST FAILED" : "app test passed");
