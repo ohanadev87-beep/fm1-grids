@@ -1,6 +1,6 @@
 # GridBOX
 
-A six-part drum machine with a Grids-style pattern map sequencer.
+A four-part drum machine with a Grids-style pattern map sequencer.
 
 Custom firmware for the **M-VAVE FM-1** pocket synthesizer, version 0.1, in development. What it is and how
 it plays: [docs/SPEC.md](docs/SPEC.md).

@@ -97,7 +97,7 @@ static void screens(void)
     for (i = 0; i < NSLOT; i++) {
         st.mat[i][MX_SRC] = 3;
         st.mat[i][MX_DST] = 6;
-        st.mat[i][MX_DRUM] = 5;
+        st.mat[i][MX_DRUM] = NDRUM - 1u;
         st.mat[i][MX_AMT] = 0;
     }
     gl.channel = 16;
@@ -125,17 +125,44 @@ static void controls(void)
     power_cycle();
     host_turn(EN_SELECT, 2);
     host_turn(EN_ALGO, -3);
-    host_turn(EN_K1, 1);
-    host_turn(EN_K4, -1);
     host_frame();
     check("main: SELECT = X, ALGORITHM = Y", st.x == 136 && st.y == 116);
-    check("main page 1: KNOB 1..4 = fill of drums 1..4", st.fill[0] == 132 && st.fill[3] == 124);
+    host_turn(EN_K1, 1);
+    host_turn(EN_K2, -1);
+    host_turn(EN_K3, 2);
+    host_frame();
+    check("main page 1: KNOB 1..3 = X, Y, chaos", st.x == 140 && st.y == 112 && st.chaos == 8);
+    check("main page 1: they leave the fills alone", st.fill[0] == 128 && st.fill[1] == 128 && st.fill[2] == 128);
     tap(B_HOME);
     host_turn(EN_K1, 1);
-    host_turn(EN_K3, 2);
+    host_turn(EN_K2, 2);
+    host_turn(EN_K3, -1);
+    host_turn(EN_K4, -2);
+    host_frame();
+    check("main page 2: KNOB 1..4 = fill of drums 1..4",
+          st.fill[0] == 132 && st.fill[1] == 136 && st.fill[2] == 124 && st.fill[3] == 120);
+    check("main page 2: X, Y, chaos stay", st.x == 140 && st.y == 112 && st.chaos == 8);
+    tap(B_HOME);
+    host_turn(EN_K4, 5);
+    host_frame();
+    check("main page 1: KNOB 4 moves all fills, the balance kept",
+          st.fill[0] == 152 && st.fill[1] == 156 && st.fill[2] == 144 && st.fill[3] == 140);
     host_turn(EN_K4, 100);
     host_frame();
-    check("main page 2: drum 5, chaos, swing clamped at 75", st.fill[4] == 132 && st.chaos == 8 && st.swing == 75);
+    check("KNOB 4 far up: all full", st.fill[0] == 255 && st.fill[1] == 255 && st.fill[2] == 255 && st.fill[3] == 255);
+    host_turn(EN_K4, -10);               /* from the stop (the lowest just full, 120 + 135) down 40 */
+    host_frame();
+    check("and back down: the balance again",
+          st.fill[0] == 227 && st.fill[1] == 231 && st.fill[2] == 219 && st.fill[3] == 215);
+    st.fill[0] = 20;                     /* as its own knob or a scene would */
+    host_turn(EN_K4, -1);
+    host_frame();
+    check("a fill changed elsewhere: shifted from where it is", st.fill[0] == 16 && st.fill[3] == 211);
+    tap(B_GLO);
+    host_turn(EN_SELECT, 100);
+    host_frame();
+    check("global: SELECT = swing, clamped at 75", st.swing == 75);
+    tap(B_HOME);
     tap_key(WHITE[1]);
     check("white key 2: mutes the snare, its LED dark", st.mutes == 2u && !host_led[14 + WHITE[1]] && host_led[14]);
     tap_key(WHITE[1]);
@@ -212,7 +239,7 @@ static void persistence(void)
         store_save(SLOT_STATE, APP_ID, &wild, sizeof wild);
         power_cycle();
         check("stored values out of range: clamped",
-              st.bpm == 240 && st.swing == 75 && st.drum == 5 && st.fx[0] == NFX - 1 && st.over[5][31] == STEP_OFF);
+              st.bpm == 240 && st.swing == 75 && st.drum == 3 && st.fx[0] == NFX - 1 && st.over[3][31] == STEP_OFF);
     }
     flash_ok = 0;
     host_press(B_SAVE, 1);
@@ -348,20 +375,20 @@ static void map(void)
     uint32_t i, j, d, s, bad = 0, was, ok, hits;
     host_nor_erase();
     power_cycle();
-    for (j = 0; j < 8u; j++)
-        for (i = 0; i < 8u; i++)
+    for (j = 0; j < MAP_N; j++)
+        for (i = 0; i < MAP_N; i++)
             for (d = 0; d < NDRUM; d++)
                 for (s = 0; s < NSTEP; s++)
                     bad += !MAP[j][i][d][s] || !strchr("Xxo+-,.", MAP[j][i][d][s]);
-    check("map: every step of the 64 nodes is a level", bad == 0u);
+    check("map: every step of the 49 nodes is a level", bad == 0u);
     st.x = st.y = 0;
     ok = map_blend(0, 0) == 255u && map_blend(0, 1) == 0u && map_blend(1, 4) == 160u;
     st.x = st.y = 255;
     for (d = 0; d < NDRUM; d++)
         for (s = 0; s < NSTEP; s++)
-            ok = ok && map_blend(d, s) == map_level(MAP[7][7][d][s]);
+            ok = ok && map_blend(d, s) == map_level(MAP[MAP_N - 1u][MAP_N - 1u][d][s]);
     check("map: the corners are their nodes", ok);
-    st.x = 18;                               /* half way between nodes 0 and 1 */
+    st.x = 21;                               /* half way between nodes 0 and 1 */
     st.y = 0;
     check("map: between two nodes, between their levels", map_blend(1, 4) > 110u && map_blend(1, 4) < 160u);
     st.x = st.y = 0;
@@ -389,7 +416,7 @@ static void map(void)
     for (i = 0; i < FS / CTL; i++)
         host_render(buf, CTL);
     check("PLAY: the map's kick sounds, four on the floor", (uint8_t)(seq.hits[0] - hits) == 2u);
-    check("chaos 0: no offsets", !(seq.offset[0] | seq.offset[1] | seq.offset[5]));
+    check("chaos 0: no offsets", !(seq.offset[0] | seq.offset[1] | seq.offset[3]));
     st.chaos = 255;
     seq_chaos();
     for (ok = 1, d = 0, was = 0; d < NDRUM; d++) {

@@ -1,6 +1,6 @@
 # GridBOX
 
-A six-part drum machine with a Grids-style pattern map sequencer.
+A four-part drum machine with a Grids-style pattern map sequencer.
 
 Custom firmware for the M-VAVE FM-1, made from the FM-1 Firmware Kit: Felucca's platform (GPL-3.0-only, via
 M-Vave-OP1) in `firmware/src/`, `hal/` and `loader/`, this firmware in `firmware/app/`. What it does and how it plays:

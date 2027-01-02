@@ -18,7 +18,7 @@ static struct {
 } ui;
 
 static const uint16_t DRUM_COL[NDRUM] = {RGB(255, 90, 70), RGB(255, 180, 40), RGB(230, 230, 70),
-                                         RGB(80, 210, 110), RGB(60, 180, 255), RGB(190, 120, 255)};
+                                         RGB(60, 180, 255)};
 
 static void put_num(char *b, int32_t v)          /* signed decimal */
 {
@@ -74,18 +74,23 @@ static void draw_header(void)
     cv_blit(0, 0);
 }
 
+static const char *style_name(void)              /* the nearest row's */
+{
+    return STYLE_NAME[(st.y * (MAP_N - 1u) + 127u) / 255u];
+}
+
 static void draw_map(void)
 {
     char b[32];
     uint32_t i, j;
-    uint32_t ci = st.x * 7u / 255u, cj = st.y * 7u / 255u;    /* the blended nodes: ci, ci + 1 x cj, cj + 1 */
-    ci = ci > 6u ? 6u : ci;
-    cj = cj > 6u ? 6u : cj;
-    for (j = 0; j < 8u; j++)
-        for (i = 0; i < 8u; i++)
-            cv_rect(8 + (int32_t)i * 12, 4 + (int32_t)j * 12, 11, 11, i - ci < 2u && j - cj < 2u ? T_DIM : T_RAISE);
-    cv_rrect(9 + st.x * 84 / 255, 5 + st.y * 84 / 255, 9, 9, 4, T_ACCENT, T_RAISE);
-    cv_text(116, 6, &AF_M, STYLE_NAME[(st.y * 7u + 127u) / 255u], T_TEXT);      /* the nearest row's */
+    uint32_t ci = map_pos(st.x) >> 8, cj = map_pos(st.y) >> 8;    /* the blended nodes: ci, ci + 1 x cj, cj + 1 */
+    ci = ci > MAP_N - 2u ? MAP_N - 2u : ci;
+    cj = cj > MAP_N - 2u ? MAP_N - 2u : cj;
+    for (j = 0; j < MAP_N; j++)
+        for (i = 0; i < MAP_N; i++)
+            cv_rect(8 + (int32_t)i * 14, 3 + (int32_t)j * 14, 13, 13, i - ci < 2u && j - cj < 2u ? T_DIM : T_RAISE);
+    cv_rrect(10 + st.x * 84 / 255, 5 + st.y * 84 / 255, 9, 9, 4, T_ACCENT, T_RAISE);    /* 84: six nodes of 14 */
+    cv_text(116, 6, &AF_M, style_name(), T_TEXT);
     join(b, "X", st.x);
     cv_text(116, 28, &AF_S, b, T_MID);
     join(b, "Y", st.y);
@@ -94,7 +99,7 @@ static void draw_map(void)
     cv_text(116, 46, &AF_S, b, T_MID);
     join(b, "SWING", st.swing);
     cv_text(116, 62, &AF_S, b, T_MID);
-    cv_text(116, 82, &AF_S, ui.sub ? "KNOBS 5 6 C S" : "KNOBS 1-4", T_THEME);
+    cv_text(116, 82, &AF_S, ui.sub ? "PAGE 2: FILLS" : "PAGE 1: MAP", T_THEME);
 }
 
 static void draw_bars(void)
@@ -102,16 +107,16 @@ static void draw_bars(void)
     uint32_t d;
     char b[8];
     for (d = 0; d < NDRUM; d++) {
-        int32_t x = 8 + (int32_t)d * 39, h = st.fill[d] * 40 / 255;
+        int32_t x = 6 + (int32_t)d * 59, h = st.fill[d] * 40 / 255;      /* under one another: bar d, KNOB d + 1 */
         int muted = (st.mutes >> d) & 1u, full = (ui.fill_held >> d) & 1u;
-        cv_rect(x, 16, 30, 40, T_RAISE);
+        cv_rect(x, 16, 51, 40, T_RAISE);
         if (full)
             h = 40;
-        cv_rect(x, 56 - h, 30, h, muted ? T_DIM : DRUM_COL[d]);
-        cv_rect(x, 60, 30, 4, (ui.flash >> d) & 1u ? DRUM_COL[d] : T_BG);
-        cv_text_in(x, 68, 30, &AF_S, DRUM_NAME[d], muted ? T_DIM : T_TEXT, T_BG);
+        cv_rect(x, 56 - h, 51, h, muted ? T_DIM : DRUM_COL[d]);
+        cv_rect(x, 60, 51, 4, (ui.flash >> d) & 1u ? DRUM_COL[d] : T_BG);
+        cv_text_in(x, 68, 51, &AF_S, DRUM_NAME[d], muted ? T_DIM : T_TEXT, T_BG);
         put_num(b, st.fill[d]);
-        cv_text_in(x, 0, 30, &AF_S, muted ? "MUTE" : full ? "FILL" : b, muted ? T_MID : T_TEXT, T_BG);
+        cv_text_in(x, 0, 51, &AF_S, muted ? "MUTE" : full ? "FILL" : b, muted ? T_MID : T_TEXT, T_BG);
     }
 }
 
@@ -129,7 +134,7 @@ static void draw_steps_top(void)
     uint32_t i, d = st.drum, half = ui.sub * 16u;
     cv_text(6, 2, &AF_M, DRUM_NAME[d], DRUM_COL[d]);
     cv_text(40, 4, &AF_S, ui.sub ? "STEPS 17-32" : "STEPS 1-16", T_MID);
-    cv_text(150, 4, &AF_S, STYLE_NAME[(st.y * 7u + 127u) / 255u], T_MID);
+    cv_text(150, 4, &AF_S, style_name(), T_MID);
     for (i = 0; i < 16u; i++) {
         int32_t x = 6 + (int32_t)(i % 8u) * 29, y = 24 + (int32_t)(i / 8u) * 38;
         uint32_t s = half + i;
@@ -145,13 +150,13 @@ static void draw_steps_bottom(void)
 {
     uint32_t d, i, half = ui.sub * 16u;
     for (d = 0; d < NDRUM; d++) {
-        int32_t y = 4 + (int32_t)d * 14;
-        cv_text(6, y - 2, &AF_S, DRUM_NAME[d], d == st.drum ? DRUM_COL[d] : T_DIM);
+        int32_t y = 4 + (int32_t)d * 21;
+        cv_text(6, y + 1, &AF_S, DRUM_NAME[d], d == st.drum ? DRUM_COL[d] : T_DIM);
         for (i = 0; i < 16u; i++) {
             int32_t x = 32 + (int32_t)i * 12;
-            cv_rect(x, y, 10, 10, step_colour(d, half + i));
+            cv_rect(x, y, 10, 16, step_colour(d, half + i));
             if (seq.play && seq.step == half + i)
-                cv_frame(x, y, 10, 10, T_ACCENT);
+                cv_frame(x, y, 10, 16, T_ACCENT);
         }
     }
 }
@@ -236,9 +241,11 @@ static void draw_top(void)
         break;
     default:
         cv_text(8, 4, &AF_M, "GLOBAL", T_TEXT);
-        cv_text(8, 30, &AF_S, gl.trs_in ? "TRS MIDI IN: ON (ALGORITHM)" : "TRS MIDI IN: OFF (ALGORITHM)", T_MID);
-        cv_text(8, 50, &AF_S, "MIDI CLOCK SYNC: SOON", T_DIM);
-        cv_text(8, 80, &AF_S, APP_NAME " " APP_VERSION, T_MID);
+        join(b, "SWING (SELECT):", st.swing);
+        cv_text(8, 26, &AF_S, b, T_MID);
+        cv_text(8, 44, &AF_S, gl.trs_in ? "TRS MIDI IN: ON (ALGORITHM)" : "TRS MIDI IN: OFF (ALGORITHM)", T_MID);
+        cv_text(8, 62, &AF_S, "MIDI CLOCK SYNC: SOON", T_DIM);
+        cv_text(8, 82, &AF_S, APP_NAME " " APP_VERSION, T_MID);
         break;
     }
     cv_blit(0, 24);
@@ -308,7 +315,8 @@ static void draw_footer(void)
     else if (ui.page == PG_MATRIX)
         cv_text_in(0, 5, 240, &AF_S, "K1 DEST  K2 DRUM  K3 AMOUNT  SOON", T_DIM, T_BG);
     else if (ui.page == PG_MAIN)
-        cv_text_in(0, 5, 240, &AF_S, "SELECT: X   ALGORITHM: Y", T_DIM, T_BG);
+        cv_text_in(0, 5, 240, &AF_S,
+                   ui.sub ? "K1 BD   K2 SD   K3 HH   K4 PC" : "K1 X   K2 Y   K3 CHAOS   K4 FILLS", T_DIM, T_BG);
     cv_blit(0, 216);
 }
 
@@ -351,7 +359,7 @@ static void ui_draw(void)
         ui.sig[2] = h;
         draw_bottom();
     }
-    i = hash_bytes(hash_bytes(HASH0, &ui.msg, sizeof ui.msg), v, 4);
+    i = hash_bytes(hash_bytes(HASH0, &ui.msg, sizeof ui.msg), v, 2u * sizeof v[0]);    /* page, sub */
     if (i != ui.sig[3]) {
         ui.sig[3] = i;
         draw_footer();

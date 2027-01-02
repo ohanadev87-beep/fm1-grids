@@ -4,7 +4,8 @@
  * checks and records in the store. Every field is one byte: no padding, so a record is the struct itself and a hash
  * of it tells whether something changed. Append new fields at the end only. */
 
-#define NDRUM 6u
+#define NDRUM 4u
+#define MAP_N 7u                 /* the pattern map's nodes along X and along Y */
 #define NSTEP 32u
 #define NSCENE 16u
 #define NSLOT 8u                 /* modulation matrix rows */
@@ -22,7 +23,7 @@ enum { MX_SRC, MX_DST, MX_DRUM, MX_AMT, NMX };
 #define NSRC 8u
 #define NDST 12u
 
-static const char *const DRUM_NAME[NDRUM] = {"BD", "SD", "HH", "P1", "P2", "P3"};
+static const char *const DRUM_NAME[NDRUM] = {"BD", "SD", "HH", "PC"};
 static const char *const FX_NAME[NFX] = {"OFF", "DRIVE", "FOLD", "CRUSH", "DOWNSAMPLE", "LOW PASS", "HIGH PASS",
                                          "RING MOD", "COMB"};
 static const char *const SHAPE_NAME[NSHAPE] = {"TRIANGLE", "SAW", "SQUARE", "RANDOM"};
@@ -30,7 +31,7 @@ static const char *const SRC_NAME[NSRC] = {"-", "LFO 1", "LFO 2", "MOD ENV", "AC
 static const char *const DST_NAME[NDST] = {"TUNE", "DECAY", "TONE", "COLOUR", "LEVEL", "PAN", "FX AMT", "FILL",
                                            "MAP X", "MAP Y", "CHAOS", "SWING"};
 /* the map's rows, Y = 0 at the top (docs/SPEC.md) */
-static const char *const STYLE_NAME[8] = {"HOUSE", "GARAGE", "TECHNO", "ELECTRO", "BREAKS", "DNB", "TRAP", "DUB"};
+static const char *const STYLE_NAME[MAP_N] = {"HOUSE", "GARAGE", "TECHNO", "ELECTRO", "DNB", "TRAP", "DUB"};
 
 typedef struct {
     uint8_t x, y, fill[NDRUM], chaos, swing, bpm, mutes, drum, scene;
@@ -51,8 +52,8 @@ static void state_defaults(state_t *s)
 {
     /* tune, decay, tone, colour (noise), level, pan */
     static const uint8_t KIT[NDRUM][NSND] = {
-        {64, 70, 90, 0, 110, 64},  {64, 55, 100, 80, 95, 64}, {64, 25, 127, 127, 70, 80},
-        {64, 40, 110, 127, 80, 48}, {64, 60, 80, 0, 85, 40},  {96, 20, 100, 20, 80, 90},
+        {64, 70, 90, 0, 110, 64},   {64, 55, 100, 80, 95, 64},
+        {64, 25, 127, 127, 70, 80}, {96, 20, 100, 20, 80, 48},
     };
     uint32_t d, i;
     uint8_t *b = (uint8_t *)s;
@@ -88,7 +89,7 @@ static void state_check(state_t *s)              /* never trust what was stored:
     uint32_t d, i;
     clamp8(&s->swing, 50, 75);
     clamp8(&s->bpm, 40, 240);
-    clamp8(&s->mutes, 0, 63);
+    clamp8(&s->mutes, 0, (1u << NDRUM) - 1u);
     clamp8(&s->drum, 0, NDRUM - 1u);
     clamp8(&s->scene, 0, NSCENE - 1u);
     for (d = 0; d < NDRUM; d++) {

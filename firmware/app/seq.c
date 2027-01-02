@@ -4,7 +4,7 @@
  * loop asks for (pad hits, start / stop, roll, record) and MIDI notes in and out. A step's level is the blend of the
  * map's four nodes around X / Y (map.c) plus the drum's chaos offset; a step override replaces it (docs/SPEC.md). */
 
-static const uint8_t DRUM_NOTE[NDRUM] = {36, 38, 42, 39, 45, 37};
+static const uint8_t DRUM_NOTE[NDRUM] = {36, 38, 42, 37};
 
 static struct {
     /* main loop -> ISR */
@@ -37,13 +37,20 @@ static uint32_t map_level(char c)
     return c == 'X' ? 255u : c == 'x' ? 200u : c == 'o' ? 160u : c == '+' ? 110u : c == '-' ? 70u : c == ',' ? 30u : 0u;
 }
 
-/* drum d's level 0 .. 255 at step s: the bilinear blend of the four nodes around X / Y (node i sits at 255 i / 7) */
+/* X or Y 0 .. 255 as a place on the map in 1/256 nodes: 0 .. (MAP_N - 1) * 256, both ends exact */
+static uint32_t map_pos(uint32_t v)
+{
+    v *= MAP_N - 1u;
+    return v + ((v + MAP_N - 1u) >> 8);
+}
+
+/* drum d's level 0 .. 255 at step s: the bilinear blend of the four nodes around X / Y (node i sits at 255 i / 6) */
 static __attribute__((noinline)) uint32_t map_blend(uint32_t d, uint32_t s)
 {
-    uint32_t px = st.x * 7u + (st.x >> 5), py = st.y * 7u + (st.y >> 5);      /* 0 .. 1792 = 7 * 256 */
+    uint32_t px = map_pos(st.x), py = map_pos(st.y);
     uint32_t i = px >> 8, j = py >> 8, fx, fy, top, bottom;
-    i = i > 6u ? 6u : i;
-    j = j > 6u ? 6u : j;
+    i = i > MAP_N - 2u ? MAP_N - 2u : i;
+    j = j > MAP_N - 2u ? MAP_N - 2u : j;
     fx = px - (i << 8);
     fy = py - (j << 8);
     top = map_level(MAP[j][i][d][s]) * (256u - fx) + map_level(MAP[j][i + 1u][d][s]) * fx;

@@ -32,7 +32,7 @@ ok(fb.some((c) => c !== bg), "boot: the screen drawn");
 ok(ex.web_sample_rate() === 44100, "sample rate 44100");
 ok(render(50) === 0, "silent with nothing held");
 
-const PAD = 11;                               // white key 7: the kick's pad (keys 1..6 mute)
+const PAD = 7;                                // white key 5: the kick's pad (keys 1..4 mute)
 ex.web_keys(1 << PAD);
 const p = render(100);
 ok(p > 0.05 && p <= 0.5, `a pad sounds (peak ${p.toFixed(3)})`);

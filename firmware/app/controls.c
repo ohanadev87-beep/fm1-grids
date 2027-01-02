@@ -24,6 +24,9 @@ static struct {
     uint8_t last_step;
     uint8_t hits[NDRUM];
     uint32_t flash_until[NDRUM];
+    uint8_t fill_base[NDRUM];        /* the fills' balance that KNOB 4 shifts (fills_turn) */
+    uint8_t fill_seen[NDRUM];        /* the fills as it left them */
+    int32_t fill_shift;
 } ctl;
 static state_t scene_next;
 static char msg_buf[24];
@@ -46,11 +49,47 @@ static void turn(uint8_t *v, int32_t steps, int32_t lo, int32_t hi)
     *v = (uint8_t)(n < lo ? lo : n > hi ? hi : n);
 }
 
+/* the fills as they are become the balance fills_turn shifts */
+static void fills_rebase(void)
+{
+    uint32_t d;
+    for (d = 0; d < NDRUM; d++)
+        ctl.fill_base[d] = ctl.fill_seen[d] = st.fill[d];
+    ctl.fill_shift = 0;
+}
+
+/* all fills up or down together. A drum that reaches an end waits there while the others go on, and the balance
+ * comes back when the knob does: the shift is added to the balance, not to the fills. A fill changed elsewhere (its
+ * own knob, a scene) starts a new balance. */
+static void fills_turn(int32_t steps)
+{
+    int32_t lo = 255, hi = 0, n;
+    uint32_t d, changed = 0;
+    if (!steps)
+        return;
+    for (d = 0; d < NDRUM; d++)
+        changed |= ctl.fill_seen[d] != st.fill[d];
+    if (changed)
+        fills_rebase();
+    for (d = 0; d < NDRUM; d++) {
+        n = ctl.fill_base[d];
+        lo = n < lo ? n : lo;
+        hi = n > hi ? n : hi;
+    }
+    n = ctl.fill_shift + steps * 4;              /* no further than all empty / all full: no dead travel */
+    ctl.fill_shift = n < -hi ? -hi : n > 255 - lo ? 255 - lo : n;
+    for (d = 0; d < NDRUM; d++) {
+        n = ctl.fill_base[d] + ctl.fill_shift;
+        st.fill[d] = ctl.fill_seen[d] = (uint8_t)(n < 0 ? 0 : n > 255 ? 255 : n);
+    }
+}
+
 static void scene_apply(void)
 {
     uint8_t scene = ui.target;
     st = scene_next;
     st.scene = scene;
+    fills_rebase();
     ctl.pending = 0;
 }
 
@@ -173,17 +212,16 @@ static void encoders(void)
     if (pre)
         scene_select(pre);
     if (ui.page == PG_MAIN) {
-        turn(&st.x, sel * 4, 0, 255);
+        turn(&st.x, sel * 4, 0, 255);            /* SELECT and ALGORITHM: X and Y on both pages */
         turn(&st.y, alg * 4, 0, 255);
         if (!ui.sub) {
-            for (i = 0; i < 4u; i++)
-                turn(&st.fill[i], k[i] * 4, 0, 255);
-        } else {
-            turn(&st.fill[4], k[0] * 4, 0, 255);
-            turn(&st.fill[5], k[1] * 4, 0, 255);
+            turn(&st.x, k[0] * 4, 0, 255);
+            turn(&st.y, k[1] * 4, 0, 255);
             turn(&st.chaos, k[2] * 4, 0, 255);
-            turn(&st.swing, k[3], 50, 75);
-        }
+            fills_turn(k[3]);
+        } else
+            for (i = 0; i < NDRUM; i++)
+                turn(&st.fill[i], k[i] * 4, 0, 255);
         return;
     }
     if (ui.page == PG_LFO)
@@ -227,6 +265,7 @@ static void encoders(void)
         turn(&st.mat[ui.slot][MX_AMT], k[2], 0, 127);
         break;
     case PG_GLOBAL:
+        turn(&st.swing, sel, 50, 75);
         turn(&gl.trs_in, alg, 0, 1);
         turn(&st.bpm, k[0], 40, 240);
         turn(&gl.clock_int, k[1], 0, 1);

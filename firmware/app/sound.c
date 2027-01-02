@@ -16,15 +16,15 @@ static struct {
 } voice[NDRUM];
 static uint32_t noise_state = 0x12345678u;
 
-/* phase increments at TUNE 64: 55, 180, 400, 900, 110, 800 Hz (2^32 f / 44100) */
-static const uint32_t BASE_INC[NDRUM] = {5356535u, 17530479u, 38956620u, 87652394u, 10713070u, 77913240u};
+/* phase increments at TUNE 64: 55, 180, 400, 800 Hz (2^32 f / 44100) */
+static const uint32_t BASE_INC[NDRUM] = {5356535u, 17530479u, 38956620u, 77913240u};
 
 static __attribute__((noinline)) void drum_trigger(uint32_t d, uint32_t vel)
 {
     const uint8_t *p = st.snd[d];
     uint32_t dec = p[SND_DECAY], atk = st.env[d][ENV_ATTACK];
     voice[d].end = (BASE_INC[d] >> 6) * p[SND_TUNE];
-    voice[d].inc = voice[d].end * (d == 0u || d == 4u ? 4u : 1u);    /* kick and tom sweep down */
+    voice[d].inc = voice[d].end * (d == 0u ? 4u : 1u);    /* the kick sweeps down */
     voice[d].rise = atk ? ENV_FULL / (int32_t)(1u + atk * 2u) : ENV_FULL;
     voice[d].coef = 32768 - 32768 / (int32_t)(8u + dec * dec / 16u);    /* time constant ~6 ms .. 0.75 s */
     voice[d].vel = (int32_t)vel;
@@ -71,7 +71,7 @@ static __attribute__((noinline)) void drum_render(uint32_t d, int32_t *out, uint
         s = (tri * (127 - noise_amt) + noise * noise_amt) >> 7;
         lp += (s - lp) * tone >> 8;                  /* tone 127: nearly open */
         g += step;
-        s = (lp * (g >> 5) >> 15) * 3 >> 3;          /* headroom for six voices */
+        s = (lp * (g >> 5) >> 15) * 3 >> 3;          /* headroom for the voices together */
         out[2 * i] += s * (127 - pan) >> 6;
         out[2 * i + 1] += s * pan >> 6;
     }

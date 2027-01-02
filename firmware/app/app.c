@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only
  * Copyright (C) 2026 ohanadev87-beep */
-/* GridBOX: a six-part drum machine with a Grids-style pattern map (docs/SPEC.md). The five hooks of app.h and the
+/* GridBOX: a four-part drum machine with a Grids-style pattern map (docs/SPEC.md). The five hooks of app.h and the
  * parts, in dependency order. */
 #ifndef APP_NAME
 #define APP_NAME "GRIDBOX"
@@ -8,8 +8,9 @@
 #ifndef APP_VERSION
 #define APP_VERSION "v0.1"       /* build.py --release X.Y */
 #endif
-#define APP_ID 0x92FA6286u       /* this app's records in the store (store.c): every app its own (setup/new_project.py
-                                  * draws one), so another firmware's data in the same flash reads as empty */
+#define APP_ID 0x4C7E19D3u       /* this app's records in the store (store.c): every app its own, so another firmware's
+                                  * data in the same flash reads as empty. Drawn anew when the state went from six
+                                  * drums to four (it was 0x92FA6286): the old records have another layout */
 
 #include "data.c"
 #include "sound.c"
